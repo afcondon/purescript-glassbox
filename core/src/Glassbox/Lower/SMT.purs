@@ -70,6 +70,7 @@ machineText settings p = joinWith "\n"
         , "(declare-datatypes ((Outcome 0)) (("
             <> joinWith " " ([ "(moved)", "(stayed)" ] <> map (\r -> "(" <> refusalName r.id <> ")") p.spec.refusals)
             <> ")))"
+        , "(define-fun initial () State " <> stateName p.spec.initial <> ")"
         , ""
         , "; The state that follows `event` in `state`."
         , "(define-fun step (" <> parameters p <> ") State"
