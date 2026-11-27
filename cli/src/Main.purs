@@ -37,6 +37,8 @@ import Glassbox.Export.StateDiagram (toStateDiagram)
 import Glassbox.Run (worldFrom)
 import Glassbox.Export.PureScript (moduleNameFor, vocabularyModule)
 import Glassbox.Lint (explain, lint, rejections, warnings)
+import Glassbox.Lower.SMT (lowerSmt, tableSmt)
+import Glassbox.Lower.TLA (lowerTla, tableTla)
 import Glassbox.Spec (Spec)
 import Node.Encoding (Encoding(..))
 import Node.FS.Perms (permsAll)
@@ -51,6 +53,10 @@ main = do
     [ "lint", inDir ] -> lintCmd inDir
     [ "canonical", inDir ] -> canonicalCmd inDir
     [ "vectors", inDir, outDir ] -> vectorsCmd inDir outDir
+    [ "lower", "tla", inDir, outDir ] -> lowerCmd Tla inDir outDir
+    [ "lower", "smt", inDir, outDir ] -> lowerCmd Smt inDir outDir
+    [ "table", "tla", inDir, outDir ] -> tableCmd Tla inDir outDir
+    [ "table", "smt", inDir, outDir ] -> tableCmd Smt inDir outDir
     [ "embed", inDir, outDir, prefix ] -> embedCmd inDir outDir prefix defaultRegenerate
     [ "embed", inDir, outDir, prefix, how ] -> embedCmd inDir outDir prefix how
     [ "render-all", inDir, outDir ] -> renderAllCmd inDir outDir
@@ -72,6 +78,8 @@ usage = do
   error "      Byte-identical on every runtime by construction; that is the point."
   error ""
   error "  vectors <machines-dir> <out-dir>"
+  error "  lower <tla|smt> <machines-dir> <out-dir>     each machine's rules as a formula"
+  error "  table <tla|smt> <machines-dir> <out-dir>     its conformance table, to check that formula against"
   error "      each machine's conformance suite: every (state x event x assignment)"
   error "      and what this runtime answers. Another runtime replays the file."
   error ""
@@ -144,6 +152,56 @@ vectorsCmd inDir outDir = do
     writeTextFile UTF8 (concat [ outDir, name <> ".json" ]) (printSuite suite)
     log $ name <> ".json  " <> show (length suite.vectors) <> " vectors, "
       <> show (length suite.alarms) <> " alarms"
+
+data Logic = Tla | Smt
+
+-- | Each machine's rules in a logic, one file each. A machine the logic
+-- | cannot state is refused by name with every reason, and the process fails:
+-- | a lowering that quietly left a rule out would be worse than none.
+lowerCmd :: Logic -> FilePath -> FilePath -> Effect Unit
+lowerCmd logic inDir outDir = do
+  machines <- readMachines inDir
+  ensureDir outDir
+  for_ machines \{ name, spec } -> do
+    let settings = { source: name <> ".json" }
+    case logic of
+      Tla -> written name (map (\m -> [ Tuple (m.name <> ".tla") m.text ]) (lowerTla settings spec))
+      Smt -> written name (map (\text -> [ Tuple (name <> ".machine.smt2") text ]) (lowerSmt settings spec))
+  where
+  written name = case _ of
+    Left problems -> refused "NOT LOWERED" name problems
+    Right files -> for_ files \(Tuple file content) -> do
+      writeTextFile UTF8 (concat [ outDir, file ]) content
+      log $ name <> ".json  ->  " <> concat [ outDir, file ]
+
+-- | Each machine's conformance table in a form the logic's own tool can check
+-- | against the lowering: what the interpreter answered, row by row.
+tableCmd :: Logic -> FilePath -> FilePath -> Effect Unit
+tableCmd logic inDir outDir = do
+  machines <- readMachines inDir
+  ensureDir outDir
+  for_ machines \{ name, spec } -> do
+    let
+      settings = { source: name <> ".json" }
+      suite = suiteFor spec
+    case logic of
+      Tla -> case tableTla settings spec suite of
+        Left problems -> refused "NO TABLE" name problems
+        Right m -> do
+          writeTextFile UTF8 (concat [ outDir, m.name <> ".tla" ]) m.text
+          for_ m.config \config -> writeTextFile UTF8 (concat [ outDir, m.name <> ".cfg" ]) config
+          log $ name <> ".json  ->  " <> concat [ outDir, m.name <> ".tla" ] <> "  " <> show (length suite.vectors) <> " rows"
+      Smt -> case tableSmt settings spec suite of
+        Left problems -> refused "NO TABLE" name problems
+        Right text -> do
+          writeTextFile UTF8 (concat [ outDir, name <> ".table.smt2" ]) text
+          log $ name <> ".json  ->  " <> concat [ outDir, name <> ".table.smt2" ] <> "  " <> show (length suite.vectors) <> " rows"
+
+refused :: String -> String -> Array String -> Effect Unit
+refused what name problems = do
+  error $ what <> ": " <> name <> ".json"
+  for_ problems \problem -> error ("  " <> problem)
+  setExitCode 1
 
 renderAllCmd :: FilePath -> FilePath -> Effect Unit
 renderAllCmd inDir outDir = do

@@ -25,8 +25,13 @@
 -- | Enumerating per rule is exactly complete and stays small on a machine
 -- | with a dozen facts.
 -- |
--- | Facts are enumerated over `false` and `true`, since a fact is something the
--- | host reports and a guard tests. Config is enumerated over its **declared
+-- | Facts are enumerated **by the kind of value they hold**, which
+-- | `Glassbox.Kinds` reads off the guards. A truth is tried at `false` and
+-- | `true`. A quantity is tried at every value that can change a comparison,
+-- | and no others: see `quantityCandidates`. Until this was so a numeric fact
+-- | was handed `false` and `true` like any other, a comparison between two
+-- | kinds reads as false, and the table for a machine with `reading <
+-- | low_setpoint` in it never took the branch. Config is enumerated over its **declared
 -- | default plus every value a guard compares it against** (and the negation
 -- | of a boolean), so a `count-in-beats > 0` case is exercised at 4 and at 0
 -- | without anyone having to guess which numbers matter. Config the pair does
@@ -62,6 +67,7 @@ module Glassbox.Conformance
   , suiteFor
   , worldsFor
   , candidatesFor
+  , quantityCandidates
   , encodeSuite
   , printSuite
   ) where
@@ -70,14 +76,16 @@ import Prelude
 
 import Data.Argonaut.Core (Json)
 import Data.Argonaut.Core as J
-import Data.Array (concatMap, elem, filter, find, foldl, mapMaybe, nub, unsnoc)
+import Data.Array (concatMap, elem, filter, find, foldl, head, last, length, mapMaybe, nub, range, sort, take, unsnoc, zip, drop)
 import Data.Foldable (foldMap)
-import Data.Int (toNumber)
+import Data.Int (ceil, floor, toNumber)
+import Data.Map as Map
 import Data.Maybe (Maybe(..), maybe)
 import Data.String (joinWith)
 import Data.Tuple (Tuple(..))
 import Foreign.Object as Object
 import Glassbox.Canonical (canonicalBytes)
+import Glassbox.Kinds (Kind(..), factKinds, kindOfValue)
 import Glassbox.Run (Alarm, World, alarmFor, setConfig, setFact, startCommands, step, worldFrom)
 import Glassbox.Spec
   ( Clock
@@ -190,8 +198,21 @@ worldsFor spec refs =
 
   spreadFact acc fid = do
     Tuple a w <- acc
-    v <- [ VBoolean false, VBoolean true ]
+    v <- factCandidates fid
     pure (Tuple (a { facts = a.facts <> [ Tuple fid v ] }) (setFact fid v w))
+
+  kinds = (factKinds spec).facts
+
+  -- How many quantities this pair reads at once: that many may need distinct
+  -- values between the same two constants.
+  quantities = length (filter (\f -> Map.lookup f kinds == Just Quantity) facts)
+
+  factCandidates fid = case Map.lookup fid kinds of
+    Just Quantity -> map VNumber (quantityCandidates spec quantities)
+    Just Text -> map VString (textCandidates spec)
+    -- A truth; or a fact whose kind the artifact does not determine, which is
+    -- tried as one because that is what this table always did.
+    _ -> [ VBoolean false, VBoolean true ]
 
   emptyAssignment = { config: [], facts: [] }
 
@@ -220,6 +241,91 @@ candidatesFor spec cid = nub ([ decl ] <> flipped <> compared)
     Cmp _ (ConfigOf c) (Lit v) | c == cid -> [ v ]
     Cmp _ (Lit v) (ConfigOf c) | c == cid -> [ v ]
     Cmp _ _ _ -> []
+
+-- | The values worth trying for a quantity, when `count` quantities are read
+-- | together.
+-- |
+-- | A guard can only compare a quantity with a constant or with another
+-- | quantity, so what a rule answers depends on nothing but **the order** of
+-- | the quantities among themselves and against the constants. The values
+-- | below realise every such order over the whole numbers, which makes the
+-- | table exhaustive for comparisons in the sense it already was for truths:
+-- |
+-- |   * every constant any guard or config default mentions;
+-- |   * in each gap between neighbouring constants, and below the least and
+-- |     above the greatest, up to `count` whole numbers, so that `count`
+-- |     quantities can sit in one gap in any order;
+-- |   * with no constants at all, `0 .. count - 1`.
+-- |
+-- | Whole numbers only. A machine whose quantities are fractional is tried at
+-- | the whole numbers around its constants, which is not exhaustive for it.
+quantityCandidates :: Spec -> Int -> Array Number
+quantityCandidates spec count = case head constants, last constants of
+  Just least, Just greatest ->
+    map toNumber
+      ( sort
+          ( nub
+              ( below least <> above greatest
+                  <> concatMap between (zip constants (drop 1 constants))
+                  <> concatMap wholeIfWhole constants
+              )
+          )
+      )
+      <> filter (\c -> toNumber (floor c) /= c) constants
+  _, _ -> map toNumber (range 0 (wanted - 1))
+  where
+  wanted = max 1 count
+  constants = sort (nub (concatMap numbersIn (allGuards spec) <> mapMaybe defaultNumber spec.config))
+
+  defaultNumber c = case c.default of
+    VNumber n -> Just n
+    _ -> Nothing
+
+  numbersIn = case _ of
+    Holds _ -> []
+    Not g -> numbersIn g
+    And gs -> concatMap numbersIn gs
+    Or gs -> concatMap numbersIn gs
+    Cmp _ a b -> numberOf a <> numberOf b
+
+  numberOf = case _ of
+    Lit (VNumber n) -> [ n ]
+    _ -> []
+
+  wholeIfWhole c = if toNumber (floor c) == c then [ floor c ] else []
+
+  -- The `wanted` whole numbers just below a constant, and just above.
+  below c = let top = ceil c - 1 in range (top - wanted + 1) top
+  above c = let bottom = floor c + 1 in range bottom (bottom + wanted - 1)
+
+  -- Up to `wanted` whole numbers strictly between two constants.
+  between (Tuple a b) =
+    let
+      first = floor a + 1
+      final = ceil b - 1
+    in
+      if first > final then [] else take wanted (range first final)
+
+-- | The values worth trying for a text fact: every text any guard names, and
+-- | two that none does, so that two text facts can also differ from each
+-- | other.
+textCandidates :: Spec -> Array String
+textCandidates spec = named <> take 2 (filter (not <<< (_ `elem` named)) [ "unnamed-1", "unnamed-2", "unnamed-3", "unnamed-4" ])
+  where
+  named = nub (concatMap textsIn (allGuards spec))
+
+  textsIn = case _ of
+    Holds _ -> []
+    Not g -> textsIn g
+    And gs -> concatMap textsIn gs
+    Or gs -> concatMap textsIn gs
+    Cmp _ a b -> textOf a <> textOf b
+
+  textOf = case _ of
+    Lit v | kindOfValue v == Text -> case v of
+      VString s -> [ s ]
+      _ -> []
+    _ -> []
 
 allGuards :: Spec -> Array Guard
 allGuards spec = mapMaybe _.when (concatMap _.cases spec.rules)

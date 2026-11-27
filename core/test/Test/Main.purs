@@ -49,6 +49,7 @@ import Test.Unit.DSL (dslUnits, roundTripsMachine)
 import Test.Unit.Export (exportUnits)
 import Test.Unit.Host (hostUnits)
 import Test.Unit.Lint (lintUnits)
+import Test.Unit.Lower (lowerUnits)
 import Test.Unit.Run (runUnits)
 
 -- =============================================================================
@@ -478,6 +479,7 @@ main = do
     , conformanceUnits
     , exportUnits
     , lintUnits
+    , lowerUnits
     , hostUnits
     , properties
     ]
