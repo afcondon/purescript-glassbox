@@ -29,9 +29,10 @@
 -- | `Glassbox.Kinds` reads off the guards. A truth is tried at `false` and
 -- | `true`. A quantity is tried at every value that can change a comparison,
 -- | and no others: see `quantityCandidates`. Until this was so a numeric fact
--- | was handed `false` and `true` like any other, a comparison between two
--- | kinds reads as false, and the table for a machine with `reading <
--- | low_setpoint` in it never took the branch. Config is enumerated over its **declared
+-- | was handed `false` and `true` like any other. Two booleans do order, so
+-- | `reading < low_setpoint` took both its branches, but with no number in
+-- | either fact; and a fact compared with a numeric literal was a boolean
+-- | against a number, which reads as false on every row. Config is enumerated over its **declared
 -- | default plus every value a guard compares it against** (and the negation
 -- | of a boolean), so a `count-in-beats > 0` case is exercised at 4 and at 0
 -- | without anyone having to guess which numbers matter. Config the pair does
