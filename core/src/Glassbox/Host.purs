@@ -44,12 +44,21 @@ module Glassbox.Host
   , reportStates
   , reportEvents
   , reportRefusals
+  , reportFacts
   , reportClock
+  , class FactValue
+  , factValue
+  , class SupplyFacts
+  , supplyFactsImpl
+  , supplyFacts
   ) where
 
 import Prelude
 
 import Data.Array (cons, difference, elem, null)
+import Data.Int (toNumber)
+import Data.Map (Map)
+import Data.Map as Map
 import Data.Maybe (Maybe(..))
 import Data.String (joinWith)
 import Data.Symbol (class IsSymbol, reflectSymbol)
@@ -62,11 +71,14 @@ import Glassbox.Spec
   , clockName
   , CommandId(..)
   , EventId(..)
+  , FactId(..)
   , RefusalId(..)
   , Spec
   , StateId(..)
+  , Value(..)
   , commandIds
   , eventIds
+  , factIds
   , stateIds
   )
 import Prim.Row as Row
@@ -268,6 +280,88 @@ reportRefusals
   :: forall r rl. RowToList r rl => Labels rl => Proxy r -> Spec -> VocabularyReport
 reportRefusals proxy spec =
   reportAgainst proxy (map (\(RefusalId r) -> r) (map _.id spec.refusals))
+
+-- | Does this host supply every fact the machine's guards read?
+-- |
+-- | `missing` is the quietest failure in the format. `evalExpr` answers
+-- | `Nothing` for a fact nobody set and a guard over `Nothing` is false, so a
+-- | machine whose host has stopped supplying a fact does not stop: it goes on
+-- | taking the unguarded branch for ever, and nothing anywhere complains. A
+-- | renamed column on the host's side of the boundary produces exactly that.
+-- | `unused` is a fact the host supplies and no guard of this machine reads,
+-- | which is harmless.
+reportFacts
+  :: forall r rl. RowToList r rl => Labels rl => Proxy r -> Spec -> VocabularyReport
+reportFacts proxy spec =
+  reportAgainst proxy (map (\(FactId f) -> f) (factIds spec))
+
+-- =============================================================================
+-- Supplying facts from a record the host already has
+-- =============================================================================
+
+-- | What a host's own values look like as fact values.
+-- |
+-- | Closed over the three things a `Value` can hold. An `Int` widens to a
+-- | number because the format has one numeric type.
+class FactValue a where
+  factValue :: a -> Value
+
+instance factValueInt :: FactValue Int where
+  factValue = VNumber <<< toNumber
+
+instance factValueNumber :: FactValue Number where
+  factValue = VNumber
+
+instance factValueBoolean :: FactValue Boolean where
+  factValue = VBoolean
+
+instance factValueString :: FactValue String where
+  factValue = VString
+
+instance factValueValue :: FactValue Value where
+  factValue = identity
+
+-- | Take each fact a machine's alphabet names out of a record the host holds.
+-- |
+-- | The fold runs over the **machine's** row and looks each label up in the
+-- | **host's**, so `Row.Cons` has to find every fact the alphabet names. A host
+-- | whose record has lost one (a database column renamed under it, say) does
+-- | not compile, and the error names the label. Fields the machine does not
+-- | read are ignored, so the host's record can simply be the row it already
+-- | holds, with nothing restated.
+class SupplyFacts (rl :: RowList Type) (h :: Row Type) where
+  supplyFactsImpl :: Proxy rl -> Record h -> Map FactId Value
+
+instance supplyFactsNil :: SupplyFacts Nil h where
+  supplyFactsImpl _ _ = Map.empty
+
+instance supplyFactsCons ::
+  ( IsSymbol k
+  , Row.Cons k a hx h
+  , FactValue a
+  , SupplyFacts rest h
+  ) =>
+  SupplyFacts (Cons k v rest) h where
+  supplyFactsImpl _ rec =
+    Map.insert
+      (FactId (reflectSymbol (Proxy :: Proxy k)))
+      (factValue (Record.get (Proxy :: Proxy k) rec))
+      (supplyFactsImpl (Proxy :: Proxy rest) rec)
+
+-- | The facts of a `World`, read out of a host record: one entry for each
+-- | label of the machine's `Facts` row.
+-- |
+-- | This is the compile-time half only. It holds the host to the alphabet it
+-- | was compiled against; `reportFacts` is what relates that alphabet to the
+-- | artifact actually loaded, at boot.
+supplyFacts
+  :: forall facts rl h
+   . RowToList facts rl
+  => SupplyFacts rl h
+  => Proxy facts
+  -> Record h
+  -> Map FactId Value
+supplyFacts _ = supplyFactsImpl (Proxy :: Proxy rl)
 
 -- | Can this host run this machine's deadlines? `Nothing` if so.
 -- |

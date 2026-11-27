@@ -1,7 +1,8 @@
 -- | Glassbox.Export.PureScript
 -- |
 -- | Emit a machine's **alphabet** as a PureScript module: the states it can be
--- | in and the commands it can ask its host to carry out, as rows.
+-- | in, the commands it can ask its host to carry out and the facts its guards
+-- | read, as rows.
 -- |
 -- | This is not codegen of the machine, and the distinction is the whole
 -- | justification for it. `the-same-machine.md` rejects generating behaviour —
@@ -39,7 +40,7 @@ import Data.String (joinWith)
 import Data.String.CodeUnits (singleton, toCharArray, uncons) as CU
 import Data.String.Common (toUpper)
 import Data.Tuple (Tuple(..))
-import Glassbox.Spec (CommandId(..), EventId(..), RefusalId(..), Spec, StateId(..), commandIds, eventIds, stateIds, versionFor)
+import Glassbox.Spec (CommandId(..), EventId(..), FactId(..), RefusalId(..), Spec, StateId(..), commandIds, eventIds, factIds, stateIds, versionFor)
 
 -- | What the printer cannot work out for itself.
 -- |
@@ -82,6 +83,7 @@ vocabularyModule v spec = Tuple (name <> ".purs") contents
   events = map (\(EventId e) -> e) (eventIds spec)
   commands = map (\(CommandId c) -> c) (commandIds spec)
   refusals = map (\(RefusalId r) -> r) (map _.id spec.refusals)
+  facts = map (\(FactId f) -> f) (factIds spec)
 
   contents = joinWith "\n"
     [ "-- | GENERATED FILE — do not edit."
@@ -104,10 +106,12 @@ vocabularyModule v spec = Tuple (name <> ".purs") contents
     , "  , Commands"
     , "  , Refusals"
     , "  , Excuses"
+    , "  , Facts"
     , "  , phases"
     , "  , events"
     , "  , commands"
     , "  , refusals"
+    , "  , facts"
     , "  ) where"
     , ""
     , "import Prelude (Unit)"
@@ -157,6 +161,17 @@ vocabularyModule v spec = Tuple (name <> ".purs") contents
     , "type Excuses b ="
     , row refusals "Unit -> b"
     , ""
+    , "-- | The facts this machine's guards read, and so the facts its host must"
+    , "-- | supply at every step."
+    , "-- |"
+    , "-- | A guard that reads a fact nobody set is simply false, with no error"
+    , "-- | anywhere, so this is the row whose absence is quietest. Parameterised"
+    , "-- | like `Commands` because the check needs the names and has no opinion"
+    , "-- | about how a host holds the values."
+    , "type Facts :: Type -> Row Type"
+    , "type Facts v ="
+    , row facts "v"
+    , ""
     , "phases :: Proxy Phase"
     , "phases = Proxy"
     , ""
@@ -168,6 +183,9 @@ vocabularyModule v spec = Tuple (name <> ".purs") contents
     , ""
     , "refusals :: Proxy Refusals"
     , "refusals = Proxy"
+    , ""
+    , "facts :: Proxy (Facts Unit)"
+    , "facts = Proxy"
     , ""
     ]
 

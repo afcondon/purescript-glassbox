@@ -26,7 +26,7 @@ import Glassbox.Edges (EdgeKind(..), defaultOptions, edgesOf)
 import Glassbox.Export.PureScript (moduleNameFor, vocabularyModule)
 import Glassbox.Export.StateDiagram (toStateDiagram)
 import Glassbox.Run (worldFrom)
-import Glassbox.Spec (CommandId(..), EventSource(..), Expr(..), Spec, Value(..))
+import Glassbox.Spec (CommandId(..), EventSource(..), Expr(..), FactId(..), Spec, Value(..))
 import Test.Fixture (always, blank, command, doing, edge, eid, ev, finalSt, refusal, refuse, sid, st, to)
 import Test.Harness (check, section)
 
@@ -232,6 +232,13 @@ exportUnits = do
         && said "  ( \"no-disc\" :: Unit -> b\n  )"
     )
 
+  v4 <- check "facts become a row, so a host can be held to supplying them"
+    ( contains (Pattern "type Facts :: Type -> Row Type\ntype Facts v =\n  ( \"disc-in\" :: v\n  )")
+        (snd (vocabularyModule settings (vocab { facts = [ { id: FactId "disc-in", label: "a disc is in" } ] })))
+    )
+  v5 <- check "and a machine that reads no facts emits a well-formed empty row"
+    (said "type Facts :: Type -> Row Type\ntype Facts v =\n  ()")
+
   -- Nothing about behaviour may appear. This is the property that makes
   -- generating the alphabet different in kind from generating the machine.
   w <- check "no transition, guard, refusal or initial state reaches the output"
@@ -241,7 +248,7 @@ exportUnits = do
         (snd (vocabularyModule settings (vocab { commands = [] })))
     )
 
-  pure [ a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, p2, p3, p4, p5, p6, p7, p8, q, r, s', t, u, v, v2, v3, w, x ]
+  pure [ a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, p2, p3, p4, p5, p6, p7, p8, q, r, s', t, u, v, v2, v3, v4, v5, w, x ]
   where
   unlabelled = blank { states = [], events = [] }
 

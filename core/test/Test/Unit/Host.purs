@@ -16,7 +16,9 @@ module Test.Unit.Host
 import Prelude
 
 import Data.Array (sort)
+import Data.Map as Map
 import Data.Maybe (Maybe(..))
+import Data.Tuple (Tuple(..))
 import Data.Variant (Variant)
 import Data.Variant as V
 import Effect (Effect)
@@ -28,14 +30,16 @@ import Glassbox.Host
   , reportCommands
   , reportClock
   , reportEvents
+  , reportFacts
   , reportRefusals
   , reportStates
+  , supplyFacts
   , vocabularyOf
   )
 import Data.String (contains)
 import Data.String.Pattern (Pattern(..))
-import Glassbox.Spec (Clock(..), CommandId(..), EventId(..), Expr(..), Spec, Value(..), commandIds)
-import Test.Fixture (blank, command, ev, refusal, sid, st)
+import Glassbox.Spec (Clock(..), CommandId(..), EventId(..), Expr(..), FactId(..), Spec, Value(..), commandIds)
+import Test.Fixture (blank, command, ev, fact, refusal, sid, st)
 import Test.Harness (check, section)
 import Type.Proxy (Proxy(..))
 
@@ -152,4 +156,24 @@ hostUnits = do
   r <- check "and a host that owns the right one may proceed"
     (reportClock [ Milliseconds, Seconds, Minutes ] ticking == Nothing)
 
-  pure [ a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r ]
+  -- The sixth vocabulary: what the machine's guards read. A fact nobody set
+  -- makes its guard false and nothing else, so a host that has lost one keeps
+  -- running and keeps taking the wrong branch.
+  let
+    reading = spec { facts = [ fact "dark", fact "occupied" ] }
+
+    -- What a host already holds: more than the machine reads, in its own types.
+    held = { dark: true, occupied: false, lux: 12, room: "hall" }
+    supplied = supplyFacts (Proxy :: Proxy (dark :: Unit, lux :: Unit)) held
+
+  s <- check "a fact the guards read and the host does not supply is missing"
+    ((reportFacts (Proxy :: Proxy (dark :: Unit)) reading).missing == [ "occupied" ])
+  t <- check "a fact the host supplies and no guard reads is unused, not fatal"
+    ((reportFacts (Proxy :: Proxy (dark :: Unit, occupied :: Unit, lux :: Unit)) reading)
+        == { missing: [], unused: [ "lux" ] })
+  u <- check "facts are read out of the record the host holds, by the machine's row"
+    ( Map.toUnfoldable supplied
+        == [ Tuple (FactId "dark") (VBoolean true), Tuple (FactId "lux") (VNumber 12.0) ]
+    )
+
+  pure [ a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r, s, t, u ]

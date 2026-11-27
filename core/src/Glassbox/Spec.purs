@@ -84,6 +84,7 @@ module Glassbox.Spec
   , stateIds
   , eventIds
   , commandIds
+  , factIds
   , labelOfState
   , labelOfEvent
   , labelOfCommand
@@ -477,6 +478,10 @@ commandIds :: Spec -> Array CommandId
 commandIds spec = map _.id spec.commands
 
 -- | Events a person can cause, which is what a surface should offer buttons for.
+-- | The facts the artifact declares its guards may read.
+factIds :: Spec -> Array FactId
+factIds spec = map _.id spec.facts
+
 userEvents :: Spec -> Array EventId
 userEvents spec = map _.id (filter (\e -> e.source == FromUser) spec.events)
 
