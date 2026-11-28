@@ -54,9 +54,9 @@ module Glassbox.DSL.Print
 
 import Prelude
 
-import Data.Array (concat, filter, find, findIndex, index, length, mapWithIndex, modifyAt, null, range, snoc)
+import Data.Array (any, concat, filter, find, findIndex, index, length, mapWithIndex, modifyAt, null, range, snoc)
 import Data.Foldable (foldl, maximum)
-import Data.Maybe (Maybe(..), fromMaybe, maybe)
+import Data.Maybe (Maybe(..), fromMaybe, isJust, maybe)
 import Data.Monoid (power)
 import Data.Number.Format (toString)
 import Data.Set (Set)
@@ -68,6 +68,7 @@ import Data.String.Pattern (Pattern(..), Replacement(..))
 import Data.Tuple (Tuple(..))
 import Glassbox.Spec
   ( Case
+  , kindName
   , CmpOp(..)
   , CommandId(..)
   , ConfigId(..)
@@ -412,7 +413,10 @@ printBlocks spec = finish (notesLines <> preamble <> declarations <> body)
   stateRow s = [ rawState s.id, labelPart (rawState s.id) s.label ]
   eventRow e = [ rawEvent e.id, sourceText e.source, labelPart (rawEvent e.id) e.label ]
   configRow c = [ rawConfig c.id, "= " <> literalText c.default, labelPart (rawConfig c.id) c.label ]
-  factRow f = [ rawFact f.id, labelPart (rawFact f.id) f.label ]
+  factRow f = [ rawFact f.id ] <> kindPart f.kind <> [ labelPart (rawFact f.id) f.label ]
+  -- Only a version 3 machine has kinds, and then every fact has one, so the
+  -- column is either present on every row or on none.
+  kindPart = maybe [] (\k -> [ kindName k ])
   refusalRow r = [ rawRefusal r.id, quote r.text ]
   commandRow c = [ rawCommand c.id, labelPart (rawCommand c.id) c.label ]
 
@@ -542,8 +546,12 @@ printTable spec = finish (preamble <> declarations <> grid <> legend <> notesSec
         (map (\e -> [ "  " <> rawEvent e.id, sourceText e.source, plainLabel (rawEvent e.id) e.label ]) spec.events)
     , table [ "CONFIG", "DEFAULT", "LABEL" ]
         (map (\c -> [ "  " <> rawConfig c.id, literalText c.default, plainLabel (rawConfig c.id) c.label ]) spec.config)
-    , table [ "FACTS", "MEANING" ]
-        (map (\f -> [ "  " <> rawFact f.id, plainLabel (rawFact f.id) f.label ]) spec.facts)
+    , if any (isJust <<< _.kind) spec.facts then
+        table [ "FACTS", "KIND", "MEANING" ]
+          (map (\f -> [ "  " <> rawFact f.id, maybe "" kindName f.kind, plainLabel (rawFact f.id) f.label ]) spec.facts)
+      else
+        table [ "FACTS", "MEANING" ]
+          (map (\f -> [ "  " <> rawFact f.id, plainLabel (rawFact f.id) f.label ]) spec.facts)
     , table [ "REFUSALS", "MEANING" ]
         (map (\r -> [ "  " <> rawRefusal r.id, r.text ]) spec.refusals)
     , table [ "COMMANDS", "MEANING" ]

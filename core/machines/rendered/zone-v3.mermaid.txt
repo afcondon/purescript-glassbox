@@ -1,0 +1,6 @@
+stateDiagram-v2
+    idle : Not heating
+    heating : Heating
+    [*] --> idle
+    idle --> heating : A temperature reading arrived
+    heating --> idle : A temperature reading arrived, The window opened or closed

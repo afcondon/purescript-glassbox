@@ -1,19 +1,32 @@
 -- | Glassbox.Kinds
 -- |
--- | What kind of value each fact holds, worked out from how the guards use it.
+-- | What kind of value each fact holds: declared by the artifact from format
+-- | version 3, inferred from the guards before that, and in both cases checked
+-- | against how the guards use it.
 -- |
--- | A fact declaration is an id and a label; the format does not say whether
--- | `reading` is a number or a truth. The interpreter does not need to be
--- | told, because the host hands it values and a comparison between two kinds
--- | simply reads as false. Two things do need to be told, and both are about
--- | saying something of the machine *without* running it:
+-- | Two things need the kind, and both are about saying something of the
+-- | machine *without* running it:
 -- |
 -- |   * the conformance table, which has to choose values for a fact, and for
 -- |     a number has to choose the ones on either side of every comparison;
 -- |   * a lowering to a logic (`Glassbox.Lower.*`), where a variable has a
 -- |     sort.
 -- |
--- | So the kind is inferred, and only from evidence in the artifact:
+-- | ### Declared (version 3)
+-- |
+-- | Every fact names its kind, and the declaration is the kind. The guards are
+-- | then evidence to check it against, never a source of it: a declared
+-- | quantity tested bare, or compared with `true`, is a problem. A fact no
+-- | guard reads keeps its declared kind, which is the point of declaring it.
+-- | Under inference, deleting the only guard that read `target_temp` made it
+-- | kindless, and the SMT lowering dropped it from `step`'s arguments; every
+-- | obligation written against the old signature then failed to apply
+-- | (stage B's B3, 2026-11-28). A machine that declares some facts' kinds and
+-- | not others is a problem too: version 3 means every fact.
+-- |
+-- | ### Inferred (versions 1 and 2)
+-- |
+-- | Only from evidence in the artifact:
 -- |
 -- |   * a fact a guard tests bare (`{"fact": "window_open"}`) is a **truth**;
 -- |   * a fact compared with a literal, or with a config setting, has that
@@ -24,13 +37,12 @@
 -- |     low_setpoint`, with no literal anywhere) is a **quantity**. The
 -- |     interpreter would order two strings as well, so this last rule is a
 -- |     reading of the artifact and not a consequence of it; it is the one
--- |     place the inference chooses.
+-- |     place the inference chooses, and one reason version 3 declares.
 -- |
 -- | Evidence that disagrees, and a fact that is read with nothing to say what
 -- | it holds, are `problems`: reported, never resolved by picking one.
 module Glassbox.Kinds
-  ( Kind(..)
-  , kindName
+  ( module Exports
   , kindOfValue
   , Kinds
   , factKinds
@@ -39,25 +51,13 @@ module Glassbox.Kinds
 
 import Prelude
 
-import Data.Array (concatMap, find, foldl, mapMaybe, nub)
+import Data.Array (any, concatMap, filter, find, foldl, mapMaybe, nub)
 import Data.Map (Map)
 import Data.Map as Map
-import Data.Maybe (Maybe(..))
-import Glassbox.Spec (CmpOp(..), ConfigId, Expr(..), FactId(..), Guard(..), Spec, Value(..))
-
-data Kind
-  = Truth
-  | Quantity
-  | Text
-
-derive instance eqKind :: Eq Kind
-derive instance ordKind :: Ord Kind
-
-kindName :: Kind -> String
-kindName = case _ of
-  Truth -> "truth"
-  Quantity -> "quantity"
-  Text -> "text"
+import Data.Maybe (Maybe(..), isJust, isNothing)
+import Data.Tuple (Tuple(..))
+import Glassbox.Spec (Kind(..), kindName) as Exports
+import Glassbox.Spec (CmpOp(..), ConfigId, Expr(..), FactId(..), Guard(..), Kind(..), Spec, Value(..), kindName)
 
 kindOfValue :: Value -> Kind
 kindOfValue = case _ of
@@ -84,6 +84,18 @@ data Evidence
 factKinds :: Spec -> Kinds
 factKinds spec = unread (alike (ordered (alike stated)))
   where
+  declared :: Map FactId Kind
+  declared = Map.fromFoldable (mapMaybe (\f -> map (Tuple f.id) f.kind) spec.facts)
+
+  -- Version 3 is every fact or none.
+  undeclared =
+    if any (isJust <<< _.kind) spec.facts then
+      map (\f -> "fact " <> unFact f.id <> ": declares no kind, and the other facts do; from format version 3 every fact declares one")
+        (filter (isNothing <<< _.kind) spec.facts)
+    else []
+
+  unFact (FactId r) = r
+
   evidence = concatMap guardEvidence guards <> concatMap deadlineEvidence spec.deadlines
   guards = mapMaybe _.when (concatMap _.cases spec.rules)
 
@@ -121,7 +133,7 @@ factKinds spec = unread (alike (ordered (alike stated)))
       Nothing -> []
     FactOf _ -> []
 
-  nothing = { facts: Map.empty, problems: [] }
+  nothing = { facts: declared, problems: undeclared }
 
   stated = foldl
     ( \acc e -> case e of
@@ -145,6 +157,8 @@ factKinds spec = unread (alike (ordered (alike stated)))
   ordered start = foldl
     ( \acc e -> case e of
         Ordered f | not (Map.member f acc.facts) -> assign f Quantity acc
+        Ordered f@(FactId r) | Just d <- Map.lookup f declared, d /= Quantity ->
+          acc { problems = nub (acc.problems <> [ "fact " <> r <> ": declared a " <> kindName d <> " and ordered; only quantities can be" ]) }
         _ -> acc
     )
     start
@@ -163,6 +177,8 @@ factKinds spec = unread (alike (ordered (alike stated)))
     Nothing -> acc { facts = Map.insert f k acc.facts }
     Just had
       | had == k -> acc
+      | Just d <- Map.lookup f declared -> acc
+          { problems = nub (acc.problems <> [ "fact " <> raw <> ": declared a " <> kindName d <> " and used as a " <> kindName k ]) }
       | otherwise -> acc
           { problems = nub
               ( acc.problems <>

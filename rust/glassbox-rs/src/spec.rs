@@ -36,7 +36,7 @@ use std::fmt;
 /// artifacts, and a format with two implementations and no version is a
 /// format that cannot be changed. It earned its keep at 2, which added
 /// commands.
-pub const FORMAT_VERSION: i64 = 2;
+pub const FORMAT_VERSION: i64 = 3;
 
 macro_rules! id_newtype {
     ($(#[$doc:meta])* $name:ident) => {
@@ -370,10 +370,39 @@ pub struct ConfigDecl {
     pub default: Value,
 }
 
+/// The kind of value a fact holds. Declared by every fact from format
+/// version 3; `None` only in a machine read from version 1 or 2.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Kind {
+    Truth,
+    Quantity,
+    Text,
+}
+
+impl Kind {
+    pub fn name(self) -> &'static str {
+        match self {
+            Kind::Truth => "truth",
+            Kind::Quantity => "quantity",
+            Kind::Text => "text",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Kind> {
+        match name {
+            "truth" => Some(Kind::Truth),
+            "quantity" => Some(Kind::Quantity),
+            "text" => Some(Kind::Text),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct FactDecl {
     pub id: FactId,
     pub label: String,
+    pub kind: Option<Kind>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -428,7 +457,9 @@ impl Spec {
             .states
             .iter()
             .any(|s| !s.entry.is_empty() || !s.exit.is_empty());
-        if self.commands.is_empty() && !has_commands {
+        if self.facts.iter().any(|f| f.kind.is_some()) {
+            3
+        } else if self.commands.is_empty() && !has_commands {
             1
         } else {
             2

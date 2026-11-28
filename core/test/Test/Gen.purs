@@ -51,6 +51,7 @@ import Glassbox.Spec
   ( Case
   , Clock(..)
   , everyClock
+  , everyKind
   , CmpOp(..)
   , CommandId(..)
   , ConfigId(..)
@@ -59,6 +60,7 @@ import Glassbox.Spec
   , Expr(..)
   , FactId(..)
   , Guard(..)
+  , Kind(..)
   , Outcome(..)
   , RefusalId(..)
   , Spec
@@ -213,6 +215,12 @@ genSpec = do
   someClock <- pick Seconds everyClock
   initial <- pick (StateId "s0") stateIds
   title <- pick "Generated" [ "Generated", "A title: with a colon", "" ]
+  -- Version 3 is every fact declaring a kind or none doing so, so the choice
+  -- is made once for the machine. The kinds need not agree with the guards:
+  -- the codec and the printers carry a declaration, and checking it against
+  -- use is `Glassbox.Kinds`'s job, pinned in `Test.Unit.Kinds`.
+  declares <- elements (NEA.cons' false [ true ])
+  kinds <- traverse (\_ -> if declares then Just <$> pick Truth everyKind else pure Nothing) factIds
 
   let
     spec =
@@ -224,7 +232,7 @@ genSpec = do
       , states
       , events
       , config
-      , facts: map (\fid@(FactId raw) -> { id: fid, label: raw <> " is so" }) factIds
+      , facts: Array.zipWith (\fid@(FactId raw) kind -> { id: fid, label: raw <> " is so", kind }) factIds kinds
       , refusals: map (\rid@(RefusalId raw) -> { id: rid, text: "because " <> raw }) refusalIds
       , commands: map (\kid@(CommandId raw) -> { id: kid, label: "do " <> raw }) commandIds
       , rules

@@ -44,7 +44,8 @@ module Glassbox.Lint
 import Prelude
 
 import Data.Array
-  ( catMaybes
+  ( any
+  , catMaybes
   , cons
   , drop
   , elem
@@ -57,7 +58,8 @@ import Data.Array
   , uncons
   )
 import Data.Foldable (foldMap)
-import Data.Maybe (Maybe(..), isNothing)
+import Data.Maybe (Maybe(..), isJust, isNothing)
+import Glassbox.Kinds (factKinds)
 import Data.String (joinWith)
 import Glassbox.Spec
   ( CommandId(..)
@@ -107,6 +109,7 @@ lint spec =
     <> overlap spec
     <> timing spec
     <> reachability spec
+    <> kinds spec
 
 rejections :: Array Finding -> Array Finding
 rejections = filter (\f -> f.severity == Reject)
@@ -362,6 +365,22 @@ timing spec = catMaybes (cons clockDeclared duplicates)
 -- | The values that occur more than once, each named once.
 repeated :: forall a. Ord a => Array a -> Array a
 repeated xs = nub (filter (\x -> length (filter (eq x) xs) > 1) xs)
+
+-- ---------------------------------------------------------------------------
+-- kinds — a declared kind agrees with how the guards use the fact
+-- ---------------------------------------------------------------------------
+--
+-- Only for a machine that declares kinds (format version 3). There the
+-- declaration is part of the contract with the host, which supplies values
+-- of the declared kind, and a guard that uses the fact as something else is
+-- the artifact contradicting itself: rejected, like a dangling name. A
+-- version 1 or 2 machine declares nothing to contradict; what its inferred
+-- kinds fail to determine matters only to a lowering, which refuses it there.
+
+kinds :: Spec -> Array Finding
+kinds spec =
+  if any (isJust <<< _.kind) spec.facts then map (reject "kinds") (factKinds spec).problems
+  else []
 
 -- ---------------------------------------------------------------------------
 

@@ -113,7 +113,7 @@ cfg :: String -> Value -> ConfigDecl
 cfg raw def = { id: ConfigId raw, label: raw, default: def }
 
 fact :: String -> FactDecl
-fact raw = { id: FactId raw, label: raw }
+fact raw = { id: FactId raw, label: raw, kind: Nothing }
 
 refusal :: String -> String -> RefusalDecl
 refusal raw text = { id: RefusalId raw, text }

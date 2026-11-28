@@ -1,0 +1,39 @@
+{
+  "glassbox": 3,
+  "id": "zone-v3",
+  "title": "Heating zone (format version 3)",
+  "notes": [
+    "The corpus's one version 3 machine: every fact declares its kind.",
+    "outside_temp is declared and read by no guard. Under version 2 it would have no kind and a lowering would leave it out; here it is a quantity, guard or no guard.",
+    "Kept small and parallel to the many-notations exhibit's zone machine, so the second runtime reads a declared kind, and agrees on its canonical text, before any exhibit depends on it."
+  ],
+  "initial": "idle",
+  "states": [
+    { "id": "idle", "label": "Not heating" },
+    { "id": "heating", "label": "Heating" }
+  ],
+  "events": [
+    { "id": "reading", "label": "A temperature reading arrived", "source": "runtime" },
+    { "id": "window-changed", "label": "The window opened or closed", "source": "runtime" }
+  ],
+  "facts": [
+    { "id": "reading", "label": "The latest temperature, in tenths of a degree", "kind": "quantity" },
+    { "id": "target_temp", "label": "The zone's target temperature", "kind": "quantity" },
+    { "id": "low_setpoint", "label": "The temperature below which heating starts", "kind": "quantity" },
+    { "id": "window_open", "label": "The zone's window is open", "kind": "truth" },
+    { "id": "outside_temp", "label": "The outside temperature, read by no guard", "kind": "quantity" }
+  ],
+  "rules": [
+    { "from": "idle", "on": "reading", "cases": [
+      { "when": { "all": [ { "not": { "fact": "window_open" } }, { "op": "lt", "left": { "fact": "reading" }, "right": { "fact": "low_setpoint" } } ] }, "to": "heating" },
+      { "stay": true } ] },
+    { "from": "idle", "on": "window-changed", "cases": [ { "stay": true } ] },
+    { "from": "heating", "on": "reading", "cases": [
+      { "when": { "fact": "window_open" }, "to": "idle" },
+      { "when": { "op": "ge", "left": { "fact": "reading" }, "right": { "fact": "target_temp" } }, "to": "idle" },
+      { "stay": true } ] },
+    { "from": "heating", "on": "window-changed", "cases": [
+      { "when": { "fact": "window_open" }, "to": "idle" },
+      { "stay": true } ] }
+  ]
+}

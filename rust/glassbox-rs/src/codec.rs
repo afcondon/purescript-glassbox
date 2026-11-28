@@ -309,7 +309,15 @@ fn decode_fact(json: &Json, path: &str) -> Result<FactDecl, DecodeError> {
     let o = object(json, path, "a fact object")?;
     let raw = required_string(o, "id", path)?;
     let label = string_at(o, "label").unwrap_or(&raw).to_owned();
-    Ok(FactDecl { id: FactId::new(raw), label })
+    let kind = match o.get("kind") {
+        None => None,
+        Some(k) => Some(
+            k.as_str()
+                .and_then(Kind::from_name)
+                .map_or_else(|| err(&join(path, "kind"), "expected truth, quantity or text"), Ok)?,
+        ),
+    };
+    Ok(FactDecl { id: FactId::new(raw), label, kind })
 }
 
 fn decode_refusal(json: &Json, path: &str) -> Result<RefusalDecl, DecodeError> {
@@ -382,6 +390,20 @@ pub fn decode_spec(json: &Json) -> Result<Spec, DecodeError> {
     // command was understating itself; a file that says 0 is read as the 1 it
     // actually is.
     spec.version = spec.version_for();
+    // From version 3 every fact declares its kind, or the artifact is
+    // refused: a default would make a fact's kind depend on which guards read
+    // it again, which is what declaring it is for.
+    if spec.version >= 3 {
+        if let Some(f) = spec.facts.iter().find(|f| f.kind.is_none()) {
+            return err(
+                "facts",
+                format!(
+                    "fact {} to declare its kind (truth, quantity or text): a version {} artifact declares every fact's kind",
+                    f.id.0, spec.version
+                ),
+            );
+        }
+    }
     Ok(spec)
 }
 
@@ -589,9 +611,12 @@ impl Serialize for ConfigDecl {
 
 impl Serialize for FactDecl {
     fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-        let mut o = s.serialize_struct("FactDecl", 2)?;
+        let mut o = s.serialize_struct("FactDecl", if self.kind.is_some() { 3 } else { 2 })?;
         o.serialize_field("id", &self.id)?;
         o.serialize_field("label", &self.label)?;
+        if let Some(k) = self.kind {
+            o.serialize_field("kind", k.name())?;
+        }
         o.end()
     }
 }

@@ -234,7 +234,7 @@ exportUnits = do
 
   v4 <- check "facts become a row, so a host can be held to supplying them"
     ( contains (Pattern "type Facts :: Type -> Row Type\ntype Facts v =\n  ( \"disc-in\" :: v\n  )")
-        (snd (vocabularyModule settings (vocab { facts = [ { id: FactId "disc-in", label: "a disc is in" } ] })))
+        (snd (vocabularyModule settings (vocab { facts = [ { id: FactId "disc-in", label: "a disc is in", kind: Nothing } ] })))
     )
   v5 <- check "and a machine that reads no facts emits a well-formed empty row"
     (said "type Facts :: Type -> Row Type\ntype Facts v =\n  ()")

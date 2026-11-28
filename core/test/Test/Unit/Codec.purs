@@ -99,10 +99,10 @@ envelopeUnits = do
   i <- check "a version that is not a whole number is refused"
     (rejects """{"glassbox":1.5,"id":"m","initial":"a","states":[]}""")
   j <- check "one version beyond this build is refused"
-    (rejects """{"glassbox":3,"id":"m","initial":"a","states":[]}""")
+    (rejects """{"glassbox":4,"id":"m","initial":"a","states":[]}""")
   k <- check "the refusal says which version it saw and which it reads"
-    ( mentions "3" (errorOf """{"glassbox":3,"id":"m","initial":"a","states":[]}""")
-        && mentions "glassbox" (errorOf """{"glassbox":3,"id":"m","initial":"a","states":[]}""")
+    ( mentions "4" (errorOf """{"glassbox":4,"id":"m","initial":"a","states":[]}""")
+        && mentions "glassbox" (errorOf """{"glassbox":4,"id":"m","initial":"a","states":[]}""")
     )
 
   -- Only *future* versions are refused, and the rest are normalised UPWARD to

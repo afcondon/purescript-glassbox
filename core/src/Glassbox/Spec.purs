@@ -54,6 +54,10 @@ module Glassbox.Spec
   , FactId(..)
   , CommandId(..)
   , Value(..)
+  , Kind(..)
+  , kindName
+  , kindFromName
+  , everyKind
   , valueToString
   , truthy
   , Expr(..)
@@ -99,7 +103,7 @@ module Glassbox.Spec
 import Prelude
 
 import Data.Array (any, filter, find, head, null)
-import Data.Maybe (Maybe(..), maybe)
+import Data.Maybe (Maybe(..), isJust, maybe)
 import Data.Number.Format (toString)
 
 -- | The newest wire format version this module understands.
@@ -107,9 +111,10 @@ import Data.Number.Format (toString)
 -- | Present from the first commit because a second implementation — in another
 -- | language, on another runtime — will read these artifacts, and a format with
 -- | two implementations and no version is a format that cannot be changed. It
--- | earned its keep at version 2, which added commands.
+-- | earned its keep at version 2, which added commands, and again at version
+-- | 3, in which every fact declares the kind of value it holds.
 formatVersion :: Int
-formatVersion = 2
+formatVersion = 3
 
 -- | The **oldest** version that can express a given machine.
 -- |
@@ -120,7 +125,9 @@ formatVersion = 2
 -- | every file written since the feature landed.
 requiredVersion :: Spec -> Int
 requiredVersion spec =
-  if null spec.commands && not (any hasCommands spec.states) then 1 else 2
+  if any (isJust <<< _.kind) spec.facts then 3
+  else if null spec.commands && not (any hasCommands spec.states) then 1
+  else 2
   where
   hasCommands s = not (null s.entry) || not (null s.exit)
 
@@ -195,6 +202,36 @@ data Value
 
 derive instance eqValue :: Eq Value
 derive instance ordValue :: Ord Value
+
+-- | The kind of value a fact holds. Declared by the artifact from version 3
+-- | on (see `FactDecl`); before that, `Glassbox.Kinds` infers it from the
+-- | guards.
+data Kind
+  = Truth
+  | Quantity
+  | Text
+
+derive instance eqKind :: Eq Kind
+derive instance ordKind :: Ord Kind
+
+instance showKind :: Show Kind where
+  show = kindName
+
+kindName :: Kind -> String
+kindName = case _ of
+  Truth -> "truth"
+  Quantity -> "quantity"
+  Text -> "text"
+
+kindFromName :: String -> Maybe Kind
+kindFromName = case _ of
+  "truth" -> Just Truth
+  "quantity" -> Just Quantity
+  "text" -> Just Text
+  _ -> Nothing
+
+everyKind :: Array Kind
+everyKind = [ Truth, Quantity, Text ]
 
 instance showValue :: Show Value where
   show = valueToString
@@ -417,9 +454,18 @@ type ConfigDecl =
   , default :: Value
   }
 
+-- | A fact the host supplies.
+-- |
+-- | `kind` is what the fact holds. From format version 3 every fact declares
+-- | it, so the kind is a statement of the artifact and not a reading of
+-- | whichever guards happen to use the fact: delete the only guard that reads
+-- | `target_temp` and it is still a quantity, and a lowering still gives it a
+-- | sort. `Nothing` only in a machine read from version 1 or 2, where
+-- | `Glassbox.Kinds` infers it.
 type FactDecl =
   { id :: FactId
   , label :: String
+  , kind :: Maybe Kind
   }
 
 type RefusalDecl =

@@ -97,8 +97,14 @@ fn config(c: &ConfigDecl) -> String {
     ["config".to_owned(), quoted(&c.id.0), quoted(&c.label), value(&c.default)].join(" ")
 }
 
+/// The kind is written only when declared, so a machine from before
+/// version 3 keeps the canonical text, and the hash, it always had.
 fn fact(f: &FactDecl) -> String {
-    ["fact".to_owned(), quoted(&f.id.0), quoted(&f.label)].join(" ")
+    let mut parts = vec!["fact".to_owned(), quoted(&f.id.0), quoted(&f.label)];
+    if let Some(k) = f.kind {
+        parts.push(k.name().to_owned());
+    }
+    parts.join(" ")
 }
 
 fn refusal(r: &RefusalDecl) -> String {

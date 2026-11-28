@@ -1,0 +1,29 @@
+{
+  "glassbox-vectors": 1,
+  "machine": "zone-v3",
+  "glassbox": 3,
+  "canonical": "glassbox-canonical 1\nversion 3\nid \"zone-v3\"\ntitle \"Heating zone (format version 3)\"\nclock -\ninitial \"idle\"\nnotes 3\n  note \"The corpus's one version 3 machine: every fact declares its kind.\"\n  note \"outside_temp is declared and read by no guard. Under version 2 it would have no kind and a lowering would leave it out; here it is a quantity, guard or no guard.\"\n  note \"Kept small and parallel to the many-notations exhibit's zone machine, so the second runtime reads a declared kind, and agrees on its canonical text, before any exhibit depends on it.\"\nstates 2\n  state \"heating\" \"Heating\" false (entry 0) (exit 0)\n  state \"idle\" \"Not heating\" false (entry 0) (exit 0)\nevents 2\n  event \"reading\" \"A temperature reading arrived\" runtime\n  event \"window-changed\" \"The window opened or closed\" runtime\nconfig 0\nfacts 5\n  fact \"low_setpoint\" \"The temperature below which heating starts\" quantity\n  fact \"outside_temp\" \"The outside temperature, read by no guard\" quantity\n  fact \"reading\" \"The latest temperature, in tenths of a degree\" quantity\n  fact \"target_temp\" \"The zone's target temperature\" quantity\n  fact \"window_open\" \"The zone's window is open\" truth\nrefusals 0\ncommands 0\nrules 4\n  rule \"heating\" \"reading\" (cases 3 (case (holds (fact \"window_open\")) (move \"idle\")) (case (cmp ge (fact \"reading\") (fact \"target_temp\")) (move \"idle\")) (case - (stay)))\n  rule \"heating\" \"window-changed\" (cases 2 (case (holds (fact \"window_open\")) (move \"idle\")) (case - (stay)))\n  rule \"idle\" \"reading\" (cases 2 (case (and 2 (not (holds (fact \"window_open\"))) (cmp lt (fact \"reading\") (fact \"low_setpoint\"))) (move \"heating\")) (case - (stay)))\n  rule \"idle\" \"window-changed\" (cases 1 (case - (stay)))\ndeadlines 0\n",
+  "start": [],
+  "vectors": [
+    {"from":"idle","event":"reading","config":{},"facts":{"reading":0,"low_setpoint":0,"window_open":false},"outcome":"stay","current":"idle","commands":[]},
+    {"from":"idle","event":"reading","config":{},"facts":{"reading":0,"low_setpoint":0,"window_open":true},"outcome":"stay","current":"idle","commands":[]},
+    {"from":"idle","event":"reading","config":{},"facts":{"reading":0,"low_setpoint":1,"window_open":false},"outcome":"move","current":"heating","commands":[]},
+    {"from":"idle","event":"reading","config":{},"facts":{"reading":0,"low_setpoint":1,"window_open":true},"outcome":"stay","current":"idle","commands":[]},
+    {"from":"idle","event":"reading","config":{},"facts":{"reading":1,"low_setpoint":0,"window_open":false},"outcome":"stay","current":"idle","commands":[]},
+    {"from":"idle","event":"reading","config":{},"facts":{"reading":1,"low_setpoint":0,"window_open":true},"outcome":"stay","current":"idle","commands":[]},
+    {"from":"idle","event":"reading","config":{},"facts":{"reading":1,"low_setpoint":1,"window_open":false},"outcome":"stay","current":"idle","commands":[]},
+    {"from":"idle","event":"reading","config":{},"facts":{"reading":1,"low_setpoint":1,"window_open":true},"outcome":"stay","current":"idle","commands":[]},
+    {"from":"idle","event":"window-changed","config":{},"facts":{},"outcome":"stay","current":"idle","commands":[]},
+    {"from":"heating","event":"reading","config":{},"facts":{"reading":0,"target_temp":0,"window_open":false},"outcome":"move","current":"idle","commands":[]},
+    {"from":"heating","event":"reading","config":{},"facts":{"reading":0,"target_temp":0,"window_open":true},"outcome":"move","current":"idle","commands":[]},
+    {"from":"heating","event":"reading","config":{},"facts":{"reading":0,"target_temp":1,"window_open":false},"outcome":"stay","current":"heating","commands":[]},
+    {"from":"heating","event":"reading","config":{},"facts":{"reading":0,"target_temp":1,"window_open":true},"outcome":"move","current":"idle","commands":[]},
+    {"from":"heating","event":"reading","config":{},"facts":{"reading":1,"target_temp":0,"window_open":false},"outcome":"move","current":"idle","commands":[]},
+    {"from":"heating","event":"reading","config":{},"facts":{"reading":1,"target_temp":0,"window_open":true},"outcome":"move","current":"idle","commands":[]},
+    {"from":"heating","event":"reading","config":{},"facts":{"reading":1,"target_temp":1,"window_open":false},"outcome":"move","current":"idle","commands":[]},
+    {"from":"heating","event":"reading","config":{},"facts":{"reading":1,"target_temp":1,"window_open":true},"outcome":"move","current":"idle","commands":[]},
+    {"from":"heating","event":"window-changed","config":{},"facts":{"window_open":false},"outcome":"stay","current":"heating","commands":[]},
+    {"from":"heating","event":"window-changed","config":{},"facts":{"window_open":true},"outcome":"move","current":"idle","commands":[]}
+  ],
+  "alarms": []
+}

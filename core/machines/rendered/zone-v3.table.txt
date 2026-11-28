@@ -1,0 +1,41 @@
+machine  zone-v3
+title    "Heating zone (format version 3)"
+format   3
+initial  idle
+
+STATES     LABEL        ON ENTRY  ON EXIT
+  idle     Not heating
+  heating  Heating
+
+EVENTS            SOURCE   LABEL
+  reading         runtime  A temperature reading arrived
+  window-changed  runtime  The window opened or closed
+
+FACTS           KIND      MEANING
+  reading       quantity  The latest temperature, in tenths of a degree
+  target_temp   quantity  The zone's target temperature
+  low_setpoint  quantity  The temperature below which heating starts
+  window_open   truth     The zone's window is open
+  outside_temp  quantity  The outside temperature, read by no guard
+
+GRID   rows are states, columns are events
+             reading  window-changed
+  > idle     [1]      .
+    heating  [2]      [3]
+
+KEY
+  >    the initial state
+  .    stay — the event is declared here and does nothing
+  [n]  guarded, or declared twice — see CASES
+
+CASES
+  [1]  idle on reading
+         when not window_open and reading < low_setpoint  -> heating
+         else                                             stay
+  [2]  heating on reading
+         when window_open                                 -> idle
+         elif reading >= target_temp                      -> idle
+         else                                             stay
+  [3]  heating on window-changed
+         when window_open                                 -> idle
+         else                                             stay

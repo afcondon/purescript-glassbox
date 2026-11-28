@@ -51,6 +51,7 @@ import Data.String.CodeUnits (fromCharArray)
 import Data.Tuple (Tuple(..))
 import Glassbox.Spec
   ( Case
+  , Kind(..)
   , Clock
   , clockFromName
   , CmpOp(..)
@@ -351,8 +352,9 @@ configRow = do
 factRow :: Parser String FactDecl
 factRow = do
   id <- ident
+  kind <- optionMaybe (keyword "truth" $> Truth <|> keyword "quantity" $> Quantity <|> keyword "text" $> Text)
   label <- optionMaybe quoted
-  pure { id: FactId id, label: fromMaybe id label }
+  pure { id: FactId id, label: fromMaybe id label, kind }
 
 refusalRow :: Parser String RefusalDecl
 refusalRow = do

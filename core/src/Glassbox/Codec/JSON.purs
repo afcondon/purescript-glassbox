@@ -23,7 +23,7 @@
 -- |              , { "id": "cd", "label": "CD", "entry": ["spin-up"], "exit": ["park"] } ]
 -- | , "events":  [ { "id": "power", "label": "power", "source": "user" } ]
 -- | , "config":  [ { "id": "band-count", "label": "Bands", "default": 2 } ]
--- | , "facts":   [ { "id": "disc-present", "label": "A disc is loaded" } ]
+-- | , "facts":   [ { "id": "disc-present", "label": "A disc is loaded", "kind": "truth" } ]
 -- | , "refusals":[ { "id": "no-disc", "text": "there is no disc to play" } ]
 -- | , "commands":[ { "id": "spin-up", "label": "Spin the disc up" } ]
 -- | , "rules":   [ { "from": "off", "on": "power", "cases": [ { "to": "radio" } ] } ]
@@ -43,6 +43,14 @@
 -- | A file using no commands stays at 1 however new the writer is, and a file
 -- | that understates itself is corrected on read rather than refused. A version
 -- | *above* this build is still refused outright.
+-- |
+-- | ### Fact kinds (version 3)
+-- |
+-- | A fact's `kind` is `"truth"`, `"quantity"` or `"text"`. A fact that
+-- | declares one makes the artifact version 3, and a version 3 artifact in
+-- | which some fact declares none is refused: the declaration exists so that
+-- | a fact's kind never depends on which guards read it, and a default would
+-- | bring that dependence back.
 module Glassbox.Codec.JSON
   ( specCodec
   , decodeSpec
@@ -61,7 +69,8 @@ import Data.Bifunctor (lmap)
 import Data.Codec as Codec
 import Data.Codec.Argonaut as CA
 import Data.Either (Either(..), note)
-import Data.Maybe (Maybe(..), fromMaybe, maybe)
+import Data.Maybe (Maybe(..), fromMaybe, isNothing, maybe)
+import Data.Array (find)
 import Data.Traversable (traverse)
 import Data.Tuple (Tuple(..))
 import Foreign.Object as Object
@@ -92,6 +101,8 @@ import Glassbox.Spec
   , StateId(..)
   , Value(..)
   , formatVersion
+  , kindFromName
+  , kindName
   , versionFor
   )
 
@@ -377,13 +388,19 @@ factDeclCodec :: CA.JsonCodec FactDecl
 factDeclCodec = Codec.codec' decode encode
   where
   encode f = obj
-    [ Tuple "id" (Codec.encode factIdCodec f.id)
-    , Tuple "label" (J.fromString f.label)
-    ]
+    ( [ Tuple "id" (Codec.encode factIdCodec f.id)
+      , Tuple "label" (J.fromString f.label)
+      ] <> maybe [] (\k -> [ Tuple "kind" (J.fromString (kindName k)) ]) f.kind
+    )
   decode json = do
     o <- note (CA.TypeMismatch "a fact object") (J.toObject json)
     raw <- requiredString o "id"
-    pure { id: FactId raw, label: fromMaybe raw (stringAt o "label") }
+    kind <- case Object.lookup "kind" o of
+      Nothing -> Right Nothing
+      Just kj -> case J.toString kj >>= kindFromName of
+        Just k -> Right (Just k)
+        Nothing -> Left (CA.AtKey "kind" (CA.TypeMismatch "a kind: truth, quantity or text"))
+    pure { id: FactId raw, label: fromMaybe raw (stringAt o "label"), kind }
 
 refusalDeclCodec :: CA.JsonCodec RefusalDecl
 refusalDeclCodec = Codec.codec' decode encode
@@ -456,7 +473,7 @@ specCodec = Codec.codec' decode encode
     -- command was understating itself; a file that says 0 or -3 — which the
     -- format has always accepted — is now read as the 1 it actually is,
     -- instead of keeping a number no reader could act on.
-    pure (normalise
+    declaresKinds (normalise
       { version
       , id
       , notes
@@ -475,6 +492,15 @@ specCodec = Codec.codec' decode encode
 
 normalise :: Spec -> Spec
 normalise spec = spec { version = versionFor spec }
+
+-- | From version 3, every fact or the artifact is refused.
+declaresKinds :: Spec -> Either CA.JsonDecodeError Spec
+declaresKinds spec = case find (isNothing <<< _.kind) spec.facts of
+  Just f | spec.version >= 3 ->
+    Left (CA.AtKey "facts" (CA.TypeMismatch ("fact " <> unFact f.id <> " to declare its kind (truth, quantity or text): a version " <> show spec.version <> " artifact declares every fact's kind")))
+  _ -> Right spec
+  where
+  unFact (FactId r) = r
 
 -- =============================================================================
 -- Helpers

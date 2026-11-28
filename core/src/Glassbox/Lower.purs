@@ -33,7 +33,7 @@
 -- | The logics have integers, truths and (for equality only) text. A machine
 -- | that needs more is **refused with reasons**, never lowered approximately:
 -- |
--- |   * a number that is not whole;
+-- |   * a number that is not whole, in a guard or as a config default;
 -- |   * ordering applied to truths or to text;
 -- |   * a comparison between two kinds, which the interpreter reads as false
 -- |     and which is a mistake in the artifact;
@@ -86,9 +86,12 @@ type Plan =
   { spec :: Spec
   -- | A name fit for a module: `ZoneMachine` for the artifact `zone`.
   , name :: String
-  -- | The facts a guard reads, in declaration order, with their kinds.
+  -- | Every fact the artifact declares, in declaration order, with its kind.
+  -- | The signature is the declaration's and not the guards', so deleting a
+  -- | guard cannot change it. (In a version 1 or 2 machine a fact no guard
+  -- | reads has no kind, and is left out with a note saying so.)
   , facts :: Array (Tuple FactId Kind)
-  -- | The config a guard reads, likewise.
+  -- | Every config setting, likewise. A setting's kind is its default's.
   , config :: Array (Tuple ConfigId Kind)
   , kinds :: Kinds
   -- | One per (state, event) with a rule, in the order the artifact gives.
@@ -125,15 +128,17 @@ plan spec =
   where
   kinds = factKinds spec
   guards = mapMaybe _.when (concatMap _.cases spec.rules)
-  problems = nub (kinds.problems <> concatMap (guardProblems spec kinds) guards)
+  problems = nub (kinds.problems <> concatMap (guardProblems spec kinds) guards <> concatMap fractionalDefault spec.config)
+
+  -- Every setting is an argument, read or not, so its default has to be a
+  -- value the logic can state.
+  fractionalDefault c = case c.default of
+    VNumber n | not (isJust (wholeNumber n)) -> [ "config " <> rawConfig c.id <> ": the default " <> show n <> " is not whole" ]
+    _ -> []
+  rawConfig (ConfigId raw) = raw
 
   facts = mapMaybe (\f -> map (Tuple f.id) (Map.lookup f.id kinds.facts)) spec.facts
-  readConfig = nub (concatMap configIn guards)
-  config = mapMaybe
-    (\c -> if c.id `elemOf` readConfig then map (Tuple c.id) (configKind spec c.id) else Nothing)
-    spec.config
-
-  elemOf x xs = isJust (uncons (filter (_ == x) xs))
+  config = map (\c -> Tuple c.id (kindOfValue c.default)) spec.config
 
   unreadFacts = filter (\f -> not (Map.member f.id kinds.facts)) spec.facts
 
@@ -144,7 +149,7 @@ plan spec =
     , "Quantities are whole numbers."
     ]
       <> (if null spec.deadlines then [] else [ "Deadlines are not stated as time: the event a deadline fires is an ordinary event here and may arrive at any moment." ])
-      <> map (\f -> "Fact " <> rawFact f.id <> " is declared but no guard reads it; it does not appear.") unreadFacts
+      <> map (\f -> "Fact " <> rawFact f.id <> " is declared but no guard reads it, and it declares no kind (a version 1 or 2 machine), so it does not appear.") unreadFacts
 
   rawFact (FactId raw) = raw
 
@@ -168,18 +173,6 @@ arms spec = map arm (nubByEq (\a b -> a.from == b.from && a.on == b.on) spec.rul
   firstCatchAll cases = case uncons (filter (not <<< hasGuard) cases) of
     Just { head } -> Just head
     Nothing -> Nothing
-
-configIn :: Guard -> Array ConfigId
-configIn = case _ of
-  Holds e -> configOf e
-  Not g -> configIn g
-  And gs -> concatMap configIn gs
-  Or gs -> concatMap configIn gs
-  Cmp _ a b -> configOf a <> configOf b
-  where
-  configOf = case _ of
-    ConfigOf c -> [ c ]
-    _ -> []
 
 -- | The kind of value an expression holds, where the artifact determines it.
 exprKind :: Spec -> Kinds -> Expr -> Maybe Kind

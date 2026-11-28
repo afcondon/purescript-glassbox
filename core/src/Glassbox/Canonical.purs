@@ -103,6 +103,7 @@ import Glassbox.Spec
   , StateId(..)
   , Value(..)
   , clockName
+  , kindName
   )
 
 -- | The version of this encoding, not of the format.
@@ -162,7 +163,14 @@ config c = joinWith " "
   [ "config", quoted (unConfigId c.id), quoted c.label, value c.default ]
 
 fact :: FactDecl -> String
-fact f = joinWith " " [ "fact", quoted (unFactId f.id), quoted f.label ]
+fact f = joinWith " " ([ "fact", quoted (unFactId f.id), quoted f.label ] <> kind f.kind)
+  where
+  -- Written only when declared, so a machine from before version 3 has the
+  -- canonical text, and the hash, it always had. A declared kind changes
+  -- what the machine means to a lowering, so it is part of the hash.
+  kind = case _ of
+    Just k -> [ kindName k ]
+    Nothing -> []
 
 refusal :: RefusalDecl -> String
 refusal r = joinWith " " [ "refusal", quoted (unRefusalId r.id), quoted r.text ]

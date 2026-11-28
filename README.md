@@ -72,12 +72,12 @@ targets. A printer nobody can see is a printer nobody checks.
 | `Glassbox.Run` | the runtime: a pure function of (world, state, event) |
 | `Glassbox.Drive` | the driver: what a host does with that function. Runs in `Monad m` and nothing else |
 | `Glassbox.Host` | the half of the seam a compiler can check — rows, reports, and the one place a string becomes a member of one |
-| `Glassbox.Drive` | the driver: what a host does with that function. Runs in `Monad m` and nothing else |
-| `Glassbox.Host` | the half of the seam a compiler can check — rows, reports, and the one place a string becomes a member of one |
 | `Glassbox.Edges` | the edge set, derived by resolving every pair under a world |
 | `Glassbox.Codec.JSON` | the wire format: one bidirectional codec, versioned |
 | `Glassbox.DSL.Print` / `Glassbox.DSL.Parse` | the Blocks authoring syntax, printed and read back. `Table` is a second, read-only rendering |
 | `Glassbox.Export.StateDiagram` | one-way text export. Emits Mermaid's dialect because things render it for free; imports nothing and draws nothing |
+| `Glassbox.Kinds` | what each fact holds: declared from format version 3, inferred before, and checked against the guards either way |
+| `Glassbox.Lower.TLA` / `Glassbox.Lower.SMT` | a machine's rules as TLA+ operators and SMT-LIB definitions, for proving things of the machine that runs; refused with reasons when a logic cannot state it |
 | `Glassbox.Lint` | the correctness lints that replace the compiler at the boundary. Rejections gate the boot; warnings do not |
 | `Glassbox.Export.PureScript` | one-way export of a machine's **alphabet** — its states and commands as rows — so a host can be exhaustive over them. Emits no transitions, so it cannot disagree with the artifact about behaviour |
 | `Glassbox.Draw` | *(glassbox-draw)* edges → `DataViz.Layout.StateMachine` |
@@ -125,6 +125,17 @@ describe the world. **Refusals** are a closed list the artifact
 declares, so a refusal carries a tag rather than prose. **Commands** are
 a closed list too, and they are the contract with the host: it can read
 them at load time and say up front which it cannot honour.
+
+From format version 3 every fact also declares its **kind**: `truth`,
+`quantity` or `text`. Before that the kind was inferred from the guards
+that read the fact, which made it depend on them. Delete the only guard
+reading `target_temp` and it had no kind, so a lowering to SMT left it out
+of `step`'s arguments, and every obligation written against the old
+signature stopped applying. A declared kind is the fact's kind whatever the
+guards do. The guards are checked against it, and the `kinds` lint rejects a
+machine whose guards use a fact as something else. A version 3 artifact
+where some fact declares no kind is refused, not defaulted. Version 1 and 2
+artifacts read as before, and their canonical text and hashes are unchanged.
 
 Config versus parameter has a mechanical test, not a judgement call:
 *does the diagram change when you change it?* That test is also why the
