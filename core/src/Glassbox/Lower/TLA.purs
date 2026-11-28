@@ -38,7 +38,7 @@ import Data.Map as Map
 import Data.Maybe (Maybe(..), fromMaybe, maybe)
 import Data.String (Pattern(..), Replacement(..), joinWith, replaceAll)
 import Data.Tuple (Tuple(..), fst, snd)
-import Glassbox.Conformance (Suite, Vector)
+import Glassbox.Conformance (Suite, Vector, quantityCandidates)
 import Glassbox.Export.PureScript (moduleNameFor)
 import Glassbox.Kinds (Kind(..))
 import Glassbox.Lower (Arm, Plan, plan)
@@ -90,6 +90,13 @@ machineModule settings p =
             , "QuantityFacts == " <> set (factsOf Quantity)
             , "TextFacts == " <> set (factsOf Text)
             , ""
+            , "\\* Whole numbers enough for a bounded check: every order of the quantity"
+            , "\\* facts among themselves and against every constant the artifact compares"
+            , "\\* them with (Glassbox.Conformance.quantityCandidates). Hand the quantity"
+            , "\\* facts these values and no branch of the rules is out of reach. Generated,"
+            , "\\* so a constant added to a guard widens it."
+            , "QuantityValues == " <> set (map wholeText (quantityCandidates p.spec (length (factsOf Quantity))))
+            , ""
             , "\\* The state that follows `event` in `state`."
             , "Step(" <> parameters <> ") =="
             ]
@@ -105,6 +112,11 @@ machineModule settings p =
   }
   where
   parameters = joinWith ", " ([ "state", "event" ] <> (if null p.config then [] else [ "config" ]) <> [ "facts" ])
+
+  wholeText n = case fromNumber n of
+    Just i -> show i
+    -- `plan` refuses a machine with a number that is not whole.
+    Nothing -> show n
 
   factsOf k = map (\(Tuple (FactId f) _) -> quoted f) (filter (\t -> snd t == k) p.facts)
 

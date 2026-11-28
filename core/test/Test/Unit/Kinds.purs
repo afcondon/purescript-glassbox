@@ -96,6 +96,21 @@ withoutHigh spec = spec
       ]
   }
 
+-- | A guard that compares a quantity with a constant far from 0: Havoc's
+-- | hand-written 0..2 would never reach it.
+withConstant :: Spec -> Spec
+withConstant spec = spec
+  { rules =
+      [ { from: sid "idle"
+        , on: eid "reading"
+        , cases:
+            [ to (Just (And [ Holds (factOf "open"), Cmp OpGt (factOf "reading") (Lit (VNumber 1000.0)) ])) "heating"
+            , stay always
+            ]
+        }
+      ]
+  }
+
 -- | The same machine read from version 2: nothing declared.
 undeclared :: Spec -> Spec
 undeclared spec = spec { facts = map (_ { kind = Nothing }) spec.facts }
@@ -150,6 +165,14 @@ kindsUnits = do
     )
   e2 <- check "and so a config default that is not whole is refused, read or not"
     (isLeft (lowerSmt settings (thermostat { config = [ { id: cfg "margin", label: "margin", default: VNumber 2.5 } ] })))
+
+  e3 <- check "TLA+: QuantityValues realises every order of the quantity facts, and widens with a constant"
+    ( case lowerTla settings thermostat, lowerTla settings (withConstant thermostat) of
+        Right plain, Right wide ->
+          contains (Pattern "QuantityValues == {0, 1, 2, 3}") plain.text
+            && contains (Pattern "QuantityValues == {996, 997, 998, 999, 1000, 1001, 1002, 1003, 1004}") wide.text
+        _, _ -> false
+    )
 
   section "Kinds v3 — the guards are checked against the declaration (TRAP evidence-overrides-declaration)"
   let
@@ -261,7 +284,7 @@ kindsUnits = do
         (factKinds (oneGuard [ declared "open" Truth, declared "reading" Quantity ] (Cmp OpEq (factOf "open") (factOf "reading")))).problems
     )
 
-  pure [ h1, h2, h3, h4, a, b, c, d, e, e2, f, g, h, i, j, k, l, m, n, o, p, q, r, s, t, u, v, w, x, y, z ]
+  pure [ h1, h2, h3, h4, a, b, c, d, e, e2, e3, f, g, h, i, j, k, l, m, n, o, p, q, r, s, t, u, v, w, x, y, z ]
   where
   all pred xs = length (filter pred xs) == length xs
   cfg = ConfigId
