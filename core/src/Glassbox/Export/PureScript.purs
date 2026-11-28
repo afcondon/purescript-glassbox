@@ -33,14 +33,15 @@ module Glassbox.Export.PureScript
 
 import Prelude
 
-import Data.Array (filter, sort, uncons)
+import Data.Array (filter, sort, sortWith, uncons)
 import Data.Foldable (foldMap)
-import Data.Maybe (Maybe(..))
+import Data.Maybe (Maybe(..), isJust, maybe)
+import Data.Traversable (traverse)
 import Data.String (joinWith)
 import Data.String.CodeUnits (singleton, toCharArray, uncons) as CU
 import Data.String.Common (toUpper)
-import Data.Tuple (Tuple(..))
-import Glassbox.Spec (CommandId(..), EventId(..), FactId(..), RefusalId(..), Spec, StateId(..), commandIds, eventIds, factIds, stateIds, versionFor)
+import Data.Tuple (Tuple(..), fst, snd)
+import Glassbox.Spec (CommandId(..), EventId(..), FactId(..), Kind(..), RefusalId(..), Spec, StateId(..), commandIds, eventIds, factIds, stateIds, versionFor)
 
 -- | What the printer cannot work out for itself.
 -- |
@@ -85,7 +86,17 @@ vocabularyModule v spec = Tuple (name <> ".purs") contents
   refusals = map (\(RefusalId r) -> r) (map _.id spec.refusals)
   facts = map (\(FactId f) -> f) (factIds spec)
 
-  contents = joinWith "\n"
+  -- Only when every fact declares its kind (format version 3); a version 3
+  -- artifact always does, and an earlier one has nothing to say.
+  declared = traverse (\f -> map (Tuple (unFact f.id)) f.kind) spec.facts
+  unFact (FactId f) = f
+  typeOf = case _ of
+    Truth -> "Boolean"
+    Quantity -> "q"
+    Text -> "String"
+  hasDeclared = isJust declared
+
+  contents = joinWith "\n" $
     [ "-- | GENERATED FILE — do not edit."
     , "-- |"
     , "-- | Regenerate with `" <> v.regenerateWith <> "`."
@@ -107,7 +118,10 @@ vocabularyModule v spec = Tuple (name <> ".purs") contents
     , "  , Refusals"
     , "  , Excuses"
     , "  , Facts"
-    , "  , phases"
+    ]
+    <> (if hasDeclared then [ "  , FactValues" ] else [])
+    <>
+    [ "  , phases"
     , "  , events"
     , "  , commands"
     , "  , refusals"
@@ -172,7 +186,22 @@ vocabularyModule v spec = Tuple (name <> ".purs") contents
     , "type Facts v ="
     , row facts "v"
     , ""
-    , "phases :: Proxy Phase"
+    ]
+    <> maybe []
+      ( \ds ->
+          [ "-- | The same facts, each at the type its declared kind gives it: `Boolean`"
+          , "-- | for a truth, `String` for text, and `q` for a quantity, which the host"
+          , "-- | chooses (`Int` or `Number`). Hand it to `Glassbox.Host.supplyDeclaredFacts`"
+          , "-- | and a host value of the wrong kind is a compile error naming the fact."
+          , "type FactValues :: Type -> Row Type"
+          , "type FactValues q ="
+          , typedRow (map (\(Tuple l k) -> Tuple l (typeOf k)) ds)
+          , ""
+          ]
+      )
+      declared
+    <>
+    [ "phases :: Proxy Phase"
     , "phases = Proxy"
     , ""
     , "events :: Proxy Events"
@@ -188,6 +217,16 @@ vocabularyModule v spec = Tuple (name <> ".purs") contents
     , "facts = Proxy"
     , ""
     ]
+
+-- | A row literal with a type per label, sorted like `row`.
+typedRow :: Array (Tuple String String) -> String
+typedRow fields = case uncons (sortWith fst fields) of
+  Nothing -> "  ()"
+  Just { head, tail } ->
+    joinWith "\n" $
+      [ "  ( " <> show (fst head) <> " :: " <> snd head ]
+        <> map (\(Tuple l t) -> "  , " <> show l <> " :: " <> t) tail
+      <> [ "  )" ]
 
 -- | A row literal, leading-comma, sorted so that regenerating an unchanged
 -- | machine is a no-op in the diff.

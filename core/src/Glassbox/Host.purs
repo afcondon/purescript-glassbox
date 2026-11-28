@@ -51,6 +51,9 @@ module Glassbox.Host
   , class SupplyFacts
   , supplyFactsImpl
   , supplyFacts
+  , class SupplyDeclaredFacts
+  , supplyDeclaredFactsImpl
+  , supplyDeclaredFacts
   ) where
 
 import Prelude
@@ -362,6 +365,49 @@ supplyFacts
   -> Record h
   -> Map FactId Value
 supplyFacts _ = supplyFactsImpl (Proxy :: Proxy rl)
+
+-- | As `supplyFacts`, and also holding each value to the fact's declared kind.
+-- |
+-- | From format version 3 a fact declares what it holds, and the generated
+-- | `FactValues q` row carries it: `Boolean` for a truth, `String` for text,
+-- | and `q` for a quantity, which the host chooses (`Int` or `Number`). Here
+-- | the host's field must have exactly the row's type, where `supplyFacts`
+-- | takes any `FactValue`. A host that supplies a `Boolean` for a declared
+-- | quantity therefore does not compile, and the error names the label.
+-- | Under `supplyFacts` it would compile and boot, and every comparison on
+-- | that fact would read as false.
+-- |
+-- | A boot check cannot do this job, because facts arrive afresh at every
+-- | step. Like `supplyFacts`, it holds the host to the alphabet it was
+-- | compiled against. `reportFacts` and the generated module's header relate
+-- | that to the artifact actually loaded.
+class SupplyDeclaredFacts (rl :: RowList Type) (h :: Row Type) where
+  supplyDeclaredFactsImpl :: Proxy rl -> Record h -> Map FactId Value
+
+instance supplyDeclaredFactsNil :: SupplyDeclaredFacts Nil h where
+  supplyDeclaredFactsImpl _ _ = Map.empty
+
+instance supplyDeclaredFactsCons ::
+  ( IsSymbol k
+  , Row.Cons k v hx h
+  , FactValue v
+  , SupplyDeclaredFacts rest h
+  ) =>
+  SupplyDeclaredFacts (Cons k v rest) h where
+  supplyDeclaredFactsImpl _ rec =
+    Map.insert
+      (FactId (reflectSymbol (Proxy :: Proxy k)))
+      (factValue (Record.get (Proxy :: Proxy k) rec))
+      (supplyDeclaredFactsImpl (Proxy :: Proxy rest) rec)
+
+supplyDeclaredFacts
+  :: forall facts rl h
+   . RowToList facts rl
+  => SupplyDeclaredFacts rl h
+  => Proxy facts
+  -> Record h
+  -> Map FactId Value
+supplyDeclaredFacts _ = supplyDeclaredFactsImpl (Proxy :: Proxy rl)
 
 -- | Can this host run this machine's deadlines? `Nothing` if so.
 -- |

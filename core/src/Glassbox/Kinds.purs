@@ -96,6 +96,8 @@ factKinds spec = unread (alike (ordered (alike stated)))
 
   unFact (FactId r) = r
 
+  what f k = (if Map.member f declared then "declared a " else "a ") <> kindName k
+
   evidence = concatMap guardEvidence guards <> concatMap deadlineEvidence spec.deadlines
   guards = mapMaybe _.when (concatMap _.cases spec.rules)
 
@@ -149,6 +151,9 @@ factKinds spec = unread (alike (ordered (alike stated)))
     where
     pass acc = case _ of
       Same f g -> case Map.lookup f acc.facts, Map.lookup g acc.facts of
+        -- Neither is more at fault than the other, so name both.
+        Just k, Just k2 | k /= k2 ->
+          acc { problems = nub (acc.problems <> [ "facts " <> unFact f <> " (" <> what f k <> ") and " <> unFact g <> " (" <> what g k2 <> ") are compared with each other" ]) }
         Just k, _ -> assign g k acc
         Nothing, Just k -> assign f k acc
         Nothing, Nothing -> acc

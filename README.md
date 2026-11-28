@@ -133,7 +133,7 @@ reading `target_temp` and it had no kind, so a lowering to SMT left it out
 of `step`'s arguments, and every obligation written against the old
 signature stopped applying. A declared kind is the fact's kind whatever the
 guards do. The guards are checked against it, and the `kinds` lint rejects a
-machine whose guards use a fact as something else. A version 3 artifact
+machine whose guards use a fact as something else. The host is held to it too: for a v3 machine the generated vocabulary module carries a `FactValues q` row (`Boolean`, `String`, or the host's choice of quantity type `q`), and `Glassbox.Host.supplyDeclaredFacts` will not compile against a host field of the wrong type. A version 3 artifact
 where some fact declares no kind is refused, not defaulted. Version 1 and 2
 artifacts read as before, and their canonical text and hashes are unchanged.
 

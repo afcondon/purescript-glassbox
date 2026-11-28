@@ -28,7 +28,11 @@ import Data.Map as Map
 import Data.Maybe (Maybe(..))
 import Data.String (contains, split)
 import Data.String.Pattern (Pattern(..))
+import Data.Tuple (Tuple(..), snd)
 import Effect (Effect)
+import Glassbox.Export.PureScript (vocabularyModule)
+import Glassbox.Host (supplyDeclaredFacts)
+import Type.Proxy (Proxy(..))
 import Glassbox.Canonical (canonicalBytes)
 import Glassbox.Codec.JSON (parseSpec, printSpec)
 import Glassbox.DSL.Parse (parseBlocks)
@@ -232,10 +236,46 @@ kindsUnits = do
         && canonicalBytes thermostat /= canonicalBytes (undeclared thermostat)
     )
 
-  pure [ a, b, c, d, e, e2, f, g, h, i, j, k, l, m, n, o, p, q, r, s, t, u, v, w, x, y, z ]
+  section "Kinds v3 — the host is held to the declaration"
+  let
+    vocabulary = { modulePrefix: "Generated", sourcePath: "thermostat.json", regenerateWith: "make" }
+    typedModule = snd (vocabularyModule vocabulary thermostat)
+  h1 <- check "the vocabulary module types each fact by its kind, a quantity at the host's choice of q"
+    ( contains (Pattern "type FactValues q =\n  ( \"high\" :: q\n  , \"low\" :: q\n  , \"open\" :: Boolean\n  , \"reading\" :: q\n  , \"spare\" :: q\n  )") typedModule
+        && contains (Pattern "  , FactValues\n") typedModule
+    )
+  h2 <- check "a version 2 machine's module has no FactValues"
+    (not (contains (Pattern "FactValues") (snd (vocabularyModule vocabulary (undeclared thermostat)))))
+  h3 <- check "supplyDeclaredFacts reads a host record of the declared types, ignoring the fields it does not name"
+    ( supplyDeclaredFacts (Proxy :: Proxy (ThermostatValues Int)) { reading: 195, low: 190, high: 210, open: false, spare: 0, extra: "unread" }
+        == Map.fromFoldable
+          [ Tuple (FactId "reading") (VNumber 195.0)
+          , Tuple (FactId "low") (VNumber 190.0)
+          , Tuple (FactId "high") (VNumber 210.0)
+          , Tuple (FactId "open") (VBoolean false)
+          , Tuple (FactId "spare") (VNumber 0.0)
+          ]
+    )
+  h4 <- check "two compared facts of different kinds are both named, neither blamed"
+    ( any (contains (Pattern "facts open (declared a truth) and reading (declared a quantity) are compared with each other"))
+        (factKinds (oneGuard [ declared "open" Truth, declared "reading" Quantity ] (Cmp OpEq (factOf "open") (factOf "reading")))).problems
+    )
+
+  pure [ h1, h2, h3, h4, a, b, c, d, e, e2, f, g, h, i, j, k, l, m, n, o, p, q, r, s, t, u, v, w, x, y, z ]
   where
   all pred xs = length (filter pred xs) == length xs
   cfg = ConfigId
+
+-- | What the vocabulary module emits for `thermostat`, written out here
+-- | because the test cannot import a generated module. h1 pins the generated
+-- | text to the same row.
+type ThermostatValues q =
+  ( reading :: q
+  , low :: q
+  , high :: q
+  , open :: Boolean
+  , spare :: q
+  )
 
 v3Json :: String
 v3Json = """{"glassbox":3,"id":"m","initial":"a","states":[{"id":"a"}],"facts":[{"id":"reading","kind":"quantity"},{"id":"open","kind":"truth"}]}"""
