@@ -3,6 +3,8 @@
 A state machine as a **data artifact** — authored as a file, run at
 runtime, drawn from the same value it is running.
 
+**Watch:** [Glassbox, a machine is a file](https://youtu.be/68DQPUth-w4) (YouTube).
+
 ```
 glassbox        the machine: data model, runtime, codec, edge set, text export
 glassbox-draw   the picture: an adapter onto DataViz.Layout.StateMachine
