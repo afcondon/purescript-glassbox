@@ -41,7 +41,11 @@ For every (state, event) pair in the declarations — including pairs with
 no rule, whose answer is `stay` with no commands — the table varies **only
 what that pair's guards read**:
 
-- each **fact** the rule names, over `false` and `true`;
+- each **fact** the rule names, over the values its kind needs: a truth
+  over `false` and `true`, a quantity at every number that can change a
+  comparison (`Conformance.quantityCandidates`, which counts config defaults
+  among the constants), a text at every string a guard names and two that
+  none does. The story is in `docs/conformance-and-comparisons.md`;
 - each **config** the rule names, over its declared default, the negation
   of a boolean, and every literal any guard in the machine compares it
   against (so `count-in-beats > 0` is tried at 4 and at 0).

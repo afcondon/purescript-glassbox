@@ -96,5 +96,6 @@ have missed the same slip in this interpreter, and they would not have.
    which is what broke the exhibit's control B3. Declaring a fact's kind in
    the artifact would be a format change (version 3) and would turn
    `Glassbox.Kinds` from an inference into a check. Undecided.
+   *Decided since: format version 3 declares every fact's kind (`272b894`).*
 4. **Text facts** are tried at every text a guard names and two that none
    does. Ordering between text values is not enumerated.

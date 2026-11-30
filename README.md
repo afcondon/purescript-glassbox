@@ -248,6 +248,11 @@ duration until somebody says what the tempo is. The question parked behind
 that `Nothing` — when the tempo changes while a state is pending, does the
 deadline move? — is deliberately open until a musical host needs it.
 
+`docs/modelling-timed-devices.md` works through what a timed device can
+say with this: definite and inverse-time delays, a delay that tracks the
+world, two timers that overlap, and settings that must not cross, using
+the Grid Explorer's protection relays.
+
 ## Two runtimes
 
 `rust/glassbox-rs` is the same format in Rust — `spec`, `codec`, `run`,

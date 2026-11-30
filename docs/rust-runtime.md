@@ -189,10 +189,19 @@ The vectors:
 - **Config compared against a fact, or against another config,** gets only
   its default: candidates come from literals. A machine that did that would
   need the enumeration extended.
+  *Narrower than it reads, checked 2026-11-30:* against a fact it costs
+  nothing, because the fact is tried on both sides of the config's default
+  and what the rule answers depends only on their order. Against another
+  config it is real: only the default order of the two is ever tried. See
+  `relay-format-gaps-2026-11.md`.
 - **A deadline whose `after` reads a fact** cannot be enumerated: facts are
   varied over booleans, so `alarmFor` answers `null` under every assignment.
   No machine does this; the vectors would say `null` and the Rust side would
   agree, which is conformance without coverage.
+  *No longer true, checked 2026-11-30:* since facts are enumerated by kind
+  (`bf8c944`) and declare it (format version 3), a quantity fact read by
+  `after` is tried at numbers and the `alarms` rows carry them. See
+  `modelling-timed-devices.md`.
 - **Duplicate rules or deadlines** for one key: the first wins on both sides
   and the vectors record it. The overlap lint warns.
 - **Twelve facts is the `Edges.assignments` cap.** `itajara-loop` declares
