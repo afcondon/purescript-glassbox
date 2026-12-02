@@ -1,0 +1,20 @@
+{
+  "instances": [
+    { "id": "radiators", "role": "heating", "seat": "satisfied", "facts": { "scheduled-on": true, "below-frost": false } },
+    { "id": "cylinder", "role": "hot-water", "seat": "satisfied", "facts": { "scheduled-on": true } },
+    { "id": "boiler", "role": "burner", "seat": "cold" }
+  ],
+  "pairs": [
+    { "relation": "fired-by", "from": "radiators", "to": "boiler" },
+    { "relation": "water-fired-by", "from": "cylinder", "to": "boiler" }
+  ],
+  "answers": {},
+  "script": [
+    { "instance": "radiators", "event": "calls" },
+    { "instance": "cylinder", "event": "cylinder-cold" },
+    { "instance": "radiators", "event": "satisfies" },
+    { "instance": "cylinder", "event": "cylinder-hot" },
+    { "instance": "cylinder", "event": "cylinder-cold" },
+    { "instance": "boiler", "event": "flame-failure" }
+  ]
+}

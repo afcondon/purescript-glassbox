@@ -1,0 +1,294 @@
+{
+  "glassbox": 3,
+  "id": "hot-water",
+  "title": "Hot water circuit",
+  "notes": [
+    "The HOT WATER circuit of a boiler: the half `heating.json` said it could not be written beside.",
+    "It is written alone, exactly as the heating circuit is, and it knows nothing of the burner",
+    "except to ask for it on entry to `reheating` and to give it up on entry to anything else.",
+    "Sharing the burner with the heating circuit is not this machine's business: it is said in",
+    "`core/ensembles/boiler.ensemble`, which routes `burner-on` and `burner-off` to the burner",
+    "and lets the burner see both circuits before it goes out."
+  ],
+  "initial": "off",
+  "states": [
+    {
+      "id": "off",
+      "label": "Off",
+      "entry": [
+        "valve-closed",
+        "burner-off"
+      ]
+    },
+    {
+      "id": "satisfied",
+      "label": "Cylinder up to temperature",
+      "entry": [
+        "valve-closed",
+        "burner-off"
+      ]
+    },
+    {
+      "id": "reheating",
+      "label": "Reheating the cylinder",
+      "entry": [
+        "valve-open",
+        "burner-on"
+      ]
+    },
+    {
+      "id": "fault",
+      "label": "Fault",
+      "entry": [
+        "valve-closed",
+        "burner-off"
+      ]
+    }
+  ],
+  "events": [
+    {
+      "id": "mode",
+      "label": "mode",
+      "source": "user"
+    },
+    {
+      "id": "cylinder-cold",
+      "label": "cylinder thermostat calls",
+      "source": "runtime"
+    },
+    {
+      "id": "cylinder-hot",
+      "label": "cylinder thermostat satisfied",
+      "source": "runtime"
+    },
+    {
+      "id": "faults",
+      "label": "boiler fault",
+      "source": "runtime"
+    },
+    {
+      "id": "reset",
+      "label": "reset",
+      "source": "user"
+    }
+  ],
+  "facts": [
+    {
+      "id": "scheduled-on",
+      "label": "The timer says hot water is wanted",
+      "kind": "truth"
+    }
+  ],
+  "refusals": [
+    {
+      "id": "in-fault",
+      "text": "the boiler has locked out; reset it first"
+    }
+  ],
+  "commands": [
+    {
+      "id": "valve-open",
+      "label": "Open the cylinder's zone valve"
+    },
+    {
+      "id": "valve-closed",
+      "label": "Close the cylinder's zone valve"
+    },
+    {
+      "id": "burner-on",
+      "label": "Ask for the burner"
+    },
+    {
+      "id": "burner-off",
+      "label": "Give up the burner"
+    }
+  ],
+  "rules": [
+    {
+      "from": "off",
+      "on": "mode",
+      "cases": [
+        {
+          "to": "satisfied"
+        }
+      ]
+    },
+    {
+      "from": "off",
+      "on": "cylinder-cold",
+      "cases": [
+        {
+          "stay": true
+        }
+      ]
+    },
+    {
+      "from": "off",
+      "on": "cylinder-hot",
+      "cases": [
+        {
+          "stay": true
+        }
+      ]
+    },
+    {
+      "from": "off",
+      "on": "faults",
+      "cases": [
+        {
+          "to": "fault"
+        }
+      ]
+    },
+    {
+      "from": "off",
+      "on": "reset",
+      "cases": [
+        {
+          "stay": true
+        }
+      ]
+    },
+    {
+      "from": "satisfied",
+      "on": "mode",
+      "cases": [
+        {
+          "to": "off"
+        }
+      ]
+    },
+    {
+      "from": "satisfied",
+      "on": "cylinder-cold",
+      "cases": [
+        {
+          "when": {
+            "fact": "scheduled-on"
+          },
+          "to": "reheating"
+        },
+        {
+          "stay": true
+        }
+      ]
+    },
+    {
+      "from": "satisfied",
+      "on": "cylinder-hot",
+      "cases": [
+        {
+          "stay": true
+        }
+      ]
+    },
+    {
+      "from": "satisfied",
+      "on": "faults",
+      "cases": [
+        {
+          "to": "fault"
+        }
+      ]
+    },
+    {
+      "from": "satisfied",
+      "on": "reset",
+      "cases": [
+        {
+          "stay": true
+        }
+      ]
+    },
+    {
+      "from": "reheating",
+      "on": "mode",
+      "cases": [
+        {
+          "to": "off"
+        }
+      ]
+    },
+    {
+      "from": "reheating",
+      "on": "cylinder-cold",
+      "cases": [
+        {
+          "stay": true
+        }
+      ]
+    },
+    {
+      "from": "reheating",
+      "on": "cylinder-hot",
+      "cases": [
+        {
+          "to": "satisfied"
+        }
+      ]
+    },
+    {
+      "from": "reheating",
+      "on": "faults",
+      "cases": [
+        {
+          "to": "fault"
+        }
+      ]
+    },
+    {
+      "from": "reheating",
+      "on": "reset",
+      "cases": [
+        {
+          "stay": true
+        }
+      ]
+    },
+    {
+      "from": "fault",
+      "on": "mode",
+      "cases": [
+        {
+          "refuse": "in-fault"
+        }
+      ]
+    },
+    {
+      "from": "fault",
+      "on": "cylinder-cold",
+      "cases": [
+        {
+          "stay": true
+        }
+      ]
+    },
+    {
+      "from": "fault",
+      "on": "cylinder-hot",
+      "cases": [
+        {
+          "stay": true
+        }
+      ]
+    },
+    {
+      "from": "fault",
+      "on": "faults",
+      "cases": [
+        {
+          "stay": true
+        }
+      ]
+    },
+    {
+      "from": "fault",
+      "on": "reset",
+      "cases": [
+        {
+          "to": "off"
+        }
+      ]
+    }
+  ]
+}

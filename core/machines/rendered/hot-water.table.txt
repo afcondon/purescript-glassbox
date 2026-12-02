@@ -1,0 +1,47 @@
+machine  hot-water
+title    "Hot water circuit"
+format   3
+initial  off
+
+STATES       LABEL                       ON ENTRY                  ON EXIT
+  off        Off                         valve-closed, burner-off
+  satisfied  Cylinder up to temperature  valve-closed, burner-off
+  reheating  Reheating the cylinder      valve-open, burner-on
+  fault      Fault                       valve-closed, burner-off
+
+EVENTS           SOURCE   LABEL
+  mode           user
+  cylinder-cold  runtime  cylinder thermostat calls
+  cylinder-hot   runtime  cylinder thermostat satisfied
+  faults         runtime  boiler fault
+  reset          user
+
+FACTS           KIND   MEANING
+  scheduled-on  truth  The timer says hot water is wanted
+
+REFUSALS    MEANING
+  in-fault  the boiler has locked out; reset it first
+
+COMMANDS        MEANING
+  valve-open    Open the cylinder's zone valve
+  valve-closed  Close the cylinder's zone valve
+  burner-on     Ask for the burner
+  burner-off    Give up the burner
+
+GRID   rows are states, columns are events
+               mode       cylinder-cold  cylinder-hot  faults  reset
+  > off        satisfied  .              .             fault   .
+    satisfied  off        [1]            .             fault   .
+    reheating  off        .              satisfied     fault   .
+    fault      !in-fault  .              .             .       off
+
+KEY
+  >     the initial state
+  .     stay — the event is declared here and does nothing
+  !tag  refuse with that tag — see REFUSALS
+  [n]   guarded, or declared twice — see CASES
+
+CASES
+  [1]  satisfied on cylinder-cold
+         when scheduled-on  -> reheating
+         else               stay

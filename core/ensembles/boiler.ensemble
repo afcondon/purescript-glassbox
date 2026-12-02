@@ -1,0 +1,33 @@
+# The README's boiler: one burner, two circuits. Listed for a year under
+# "What is deliberately absent" as the thing the format could not say, and
+# said here without a line of PureScript and without touching either circuit.
+#
+# `heating` is the corpus's own heating.json, unchanged: it asks for the
+# burner on entry to `heating` and `boosting` and gives it up on entry to
+# anything else. `hot-water` does the same for the cylinder. Neither knows
+# the other exists. The burner goes out on a release only when neither
+# circuit it serves still wants heat, which is two derived facts over the
+# circuits' states, and a lockout is routed back to both as `faults`.
+ensemble  boiler  "One boiler: heating and hot water sharing a burner"
+format    1
+
+roles
+  burner  burner  "The burner both circuits share"
+  heating  heating  "The central heating circuit"
+  hot-water  hot-water  "The hot water circuit"
+
+relations
+  fired-by  heating -> burner  "The heating circuit's heat comes from this burner"
+  water-fired-by  hot-water -> burner  "The cylinder's heat comes from this burner"
+
+routes
+  heating burner-on  ->  demand  along fired-by
+  heating burner-off  ->  release  along fired-by
+  hot-water burner-on  ->  demand  along water-fired-by
+  hot-water burner-off  ->  release  along water-fired-by
+  burner latch-lockout  ->  faults  against fired-by
+  burner latch-lockout  ->  faults  against water-fired-by
+
+derived
+  burner  heating-wants  some  against fired-by  in heating, boosting
+  burner  water-wants  some  against water-fired-by  in reheating

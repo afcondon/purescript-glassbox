@@ -1,0 +1,15 @@
+stateDiagram-v2
+    off : Off  (entry valve-closed burner-off)
+    satisfied : Cylinder up to temperature  (entry valve-closed burner-off)
+    reheating : Reheating the cylinder  (entry valve-open burner-on)
+    fault : Fault  (entry valve-closed burner-off)
+    [*] --> off
+    off --> satisfied : mode
+    off --> fault : boiler fault
+    satisfied --> off : mode
+    satisfied --> reheating : cylinder thermostat calls
+    satisfied --> fault : boiler fault
+    reheating --> off : mode
+    reheating --> satisfied : cylinder thermostat satisfied
+    reheating --> fault : boiler fault
+    fault --> off : reset

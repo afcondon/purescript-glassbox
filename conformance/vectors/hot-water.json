@@ -1,0 +1,31 @@
+{
+  "glassbox-vectors": 1,
+  "machine": "hot-water",
+  "glassbox": 3,
+  "canonical": "glassbox-canonical 1\nversion 3\nid \"hot-water\"\ntitle \"Hot water circuit\"\nclock -\ninitial \"off\"\nnotes 6\n  note \"The HOT WATER circuit of a boiler: the half `heating.json` said it could not be written beside.\"\n  note \"It is written alone, exactly as the heating circuit is, and it knows nothing of the burner\"\n  note \"except to ask for it on entry to `reheating` and to give it up on entry to anything else.\"\n  note \"Sharing the burner with the heating circuit is not this machine's business: it is said in\"\n  note \"`core/ensembles/boiler.ensemble`, which routes `burner-on` and `burner-off` to the burner\"\n  note \"and lets the burner see both circuits before it goes out.\"\nstates 4\n  state \"fault\" \"Fault\" false (entry 2 \"valve-closed\" \"burner-off\") (exit 0)\n  state \"off\" \"Off\" false (entry 2 \"valve-closed\" \"burner-off\") (exit 0)\n  state \"reheating\" \"Reheating the cylinder\" false (entry 2 \"valve-open\" \"burner-on\") (exit 0)\n  state \"satisfied\" \"Cylinder up to temperature\" false (entry 2 \"valve-closed\" \"burner-off\") (exit 0)\nevents 5\n  event \"cylinder-cold\" \"cylinder thermostat calls\" runtime\n  event \"cylinder-hot\" \"cylinder thermostat satisfied\" runtime\n  event \"faults\" \"boiler fault\" runtime\n  event \"mode\" \"mode\" user\n  event \"reset\" \"reset\" user\nconfig 0\nfacts 1\n  fact \"scheduled-on\" \"The timer says hot water is wanted\" truth\nrefusals 1\n  refusal \"in-fault\" \"the boiler has locked out; reset it first\"\ncommands 4\n  command \"burner-off\" \"Give up the burner\"\n  command \"burner-on\" \"Ask for the burner\"\n  command \"valve-closed\" \"Close the cylinder's zone valve\"\n  command \"valve-open\" \"Open the cylinder's zone valve\"\nrules 20\n  rule \"fault\" \"cylinder-cold\" (cases 1 (case - (stay)))\n  rule \"fault\" \"cylinder-hot\" (cases 1 (case - (stay)))\n  rule \"fault\" \"faults\" (cases 1 (case - (stay)))\n  rule \"fault\" \"mode\" (cases 1 (case - (refuse \"in-fault\")))\n  rule \"fault\" \"reset\" (cases 1 (case - (move \"off\")))\n  rule \"off\" \"cylinder-cold\" (cases 1 (case - (stay)))\n  rule \"off\" \"cylinder-hot\" (cases 1 (case - (stay)))\n  rule \"off\" \"faults\" (cases 1 (case - (move \"fault\")))\n  rule \"off\" \"mode\" (cases 1 (case - (move \"satisfied\")))\n  rule \"off\" \"reset\" (cases 1 (case - (stay)))\n  rule \"reheating\" \"cylinder-cold\" (cases 1 (case - (stay)))\n  rule \"reheating\" \"cylinder-hot\" (cases 1 (case - (move \"satisfied\")))\n  rule \"reheating\" \"faults\" (cases 1 (case - (move \"fault\")))\n  rule \"reheating\" \"mode\" (cases 1 (case - (move \"off\")))\n  rule \"reheating\" \"reset\" (cases 1 (case - (stay)))\n  rule \"satisfied\" \"cylinder-cold\" (cases 2 (case (holds (fact \"scheduled-on\")) (move \"reheating\")) (case - (stay)))\n  rule \"satisfied\" \"cylinder-hot\" (cases 1 (case - (stay)))\n  rule \"satisfied\" \"faults\" (cases 1 (case - (move \"fault\")))\n  rule \"satisfied\" \"mode\" (cases 1 (case - (move \"off\")))\n  rule \"satisfied\" \"reset\" (cases 1 (case - (stay)))\ndeadlines 0\n",
+  "start": ["valve-closed","burner-off"],
+  "vectors": [
+    {"from":"off","event":"mode","config":{},"facts":{},"outcome":"move","current":"satisfied","commands":["valve-closed","burner-off"]},
+    {"from":"off","event":"cylinder-cold","config":{},"facts":{},"outcome":"stay","current":"off","commands":[]},
+    {"from":"off","event":"cylinder-hot","config":{},"facts":{},"outcome":"stay","current":"off","commands":[]},
+    {"from":"off","event":"faults","config":{},"facts":{},"outcome":"move","current":"fault","commands":["valve-closed","burner-off"]},
+    {"from":"off","event":"reset","config":{},"facts":{},"outcome":"stay","current":"off","commands":[]},
+    {"from":"satisfied","event":"mode","config":{},"facts":{},"outcome":"move","current":"off","commands":["valve-closed","burner-off"]},
+    {"from":"satisfied","event":"cylinder-cold","config":{},"facts":{"scheduled-on":false},"outcome":"stay","current":"satisfied","commands":[]},
+    {"from":"satisfied","event":"cylinder-cold","config":{},"facts":{"scheduled-on":true},"outcome":"move","current":"reheating","commands":["valve-open","burner-on"]},
+    {"from":"satisfied","event":"cylinder-hot","config":{},"facts":{},"outcome":"stay","current":"satisfied","commands":[]},
+    {"from":"satisfied","event":"faults","config":{},"facts":{},"outcome":"move","current":"fault","commands":["valve-closed","burner-off"]},
+    {"from":"satisfied","event":"reset","config":{},"facts":{},"outcome":"stay","current":"satisfied","commands":[]},
+    {"from":"reheating","event":"mode","config":{},"facts":{},"outcome":"move","current":"off","commands":["valve-closed","burner-off"]},
+    {"from":"reheating","event":"cylinder-cold","config":{},"facts":{},"outcome":"stay","current":"reheating","commands":[]},
+    {"from":"reheating","event":"cylinder-hot","config":{},"facts":{},"outcome":"move","current":"satisfied","commands":["valve-closed","burner-off"]},
+    {"from":"reheating","event":"faults","config":{},"facts":{},"outcome":"move","current":"fault","commands":["valve-closed","burner-off"]},
+    {"from":"reheating","event":"reset","config":{},"facts":{},"outcome":"stay","current":"reheating","commands":[]},
+    {"from":"fault","event":"mode","config":{},"facts":{},"outcome":"refuse","refusal":"in-fault","current":"fault","commands":[]},
+    {"from":"fault","event":"cylinder-cold","config":{},"facts":{},"outcome":"stay","current":"fault","commands":[]},
+    {"from":"fault","event":"cylinder-hot","config":{},"facts":{},"outcome":"stay","current":"fault","commands":[]},
+    {"from":"fault","event":"faults","config":{},"facts":{},"outcome":"stay","current":"fault","commands":[]},
+    {"from":"fault","event":"reset","config":{},"facts":{},"outcome":"move","current":"off","commands":["valve-closed","burner-off"]}
+  ],
+  "alarms": []
+}

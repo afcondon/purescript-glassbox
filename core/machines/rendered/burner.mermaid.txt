@@ -1,0 +1,9 @@
+stateDiagram-v2
+    cold : Cold  (entry extinguish)
+    firing : Firing  (entry ignite)
+    locked_out : Locked out  (entry extinguish latch-lockout)
+    [*] --> cold
+    cold --> firing : a circuit asks for heat
+    firing --> cold : a circuit gives up its demand
+    firing --> locked_out : the flame was lost
+    locked_out --> cold : reset

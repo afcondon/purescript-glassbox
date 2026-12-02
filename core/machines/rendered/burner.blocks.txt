@@ -1,0 +1,53 @@
+# The one burner two circuits share. It fires on a demand and goes out on a release, unless
+# a circuit still wants heat: `heating-wants` and `water-wants` are not the host's to report
+# but derived by the ensemble (`core/ensembles/boiler.ensemble`) from the states of the
+# circuits it serves. A flame failure locks it out, and the lockout is routed back to both
+# circuits as `faults`.
+#
+# `locked-out` refuses a demand rather than holding it: a lockout is reset by a person, and a
+# circuit that wanted heat meanwhile is in fault itself.
+
+machine  burner  "Boiler burner"
+format   3
+initial  cold
+
+states
+  cold        "Cold"
+  firing      "Firing"
+  locked-out  "Locked out"
+
+events
+  demand         runtime  "a circuit asks for heat"
+  release        runtime  "a circuit gives up its demand"
+  flame-failure  runtime  "the flame was lost"
+  reset          user
+
+facts
+  heating-wants  truth  "The heating circuit it serves wants heat"
+  water-wants    truth  "The hot water circuit it serves wants heat"
+
+refusals
+  locked-out  "the burner has locked out; reset it first"
+
+commands
+  ignite         "Light the burner"
+  extinguish     "Put the burner out"
+  latch-lockout  "Latch the lockout and tell the circuits"
+
+cold:
+  entry  extinguish
+  demand                         -> firing
+  release, flame-failure, reset  -> stay
+
+firing:
+  entry  ignite
+  demand, reset                                     -> stay
+  release        when heating-wants or water-wants  -> stay
+                 else                               -> cold
+  flame-failure                                     -> locked-out
+
+locked-out:
+  entry  extinguish, latch-lockout
+  demand                  -> refuse locked-out
+  release, flame-failure  -> stay
+  reset                   -> cold

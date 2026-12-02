@@ -1,0 +1,25 @@
+{
+  "glassbox-vectors": 1,
+  "machine": "burner",
+  "glassbox": 3,
+  "canonical": "glassbox-canonical 1\nversion 3\nid \"burner\"\ntitle \"Boiler burner\"\nclock -\ninitial \"cold\"\nnotes 8\n  note \"The one burner two circuits share. It fires on a demand and goes out on a release, unless\"\n  note \"a circuit still wants heat: `heating-wants` and `water-wants` are not the host's to report\"\n  note \"but derived by the ensemble (`core/ensembles/boiler.ensemble`) from the states of the\"\n  note \"circuits it serves. A flame failure locks it out, and the lockout is routed back to both\"\n  note \"circuits as `faults`.\"\n  note \"\"\n  note \"`locked-out` refuses a demand rather than holding it: a lockout is reset by a person, and a\"\n  note \"circuit that wanted heat meanwhile is in fault itself.\"\nstates 3\n  state \"cold\" \"Cold\" false (entry 1 \"extinguish\") (exit 0)\n  state \"firing\" \"Firing\" false (entry 1 \"ignite\") (exit 0)\n  state \"locked-out\" \"Locked out\" false (entry 2 \"extinguish\" \"latch-lockout\") (exit 0)\nevents 4\n  event \"demand\" \"a circuit asks for heat\" runtime\n  event \"flame-failure\" \"the flame was lost\" runtime\n  event \"release\" \"a circuit gives up its demand\" runtime\n  event \"reset\" \"reset\" user\nconfig 0\nfacts 2\n  fact \"heating-wants\" \"The heating circuit it serves wants heat\" truth\n  fact \"water-wants\" \"The hot water circuit it serves wants heat\" truth\nrefusals 1\n  refusal \"locked-out\" \"the burner has locked out; reset it first\"\ncommands 3\n  command \"extinguish\" \"Put the burner out\"\n  command \"ignite\" \"Light the burner\"\n  command \"latch-lockout\" \"Latch the lockout and tell the circuits\"\nrules 12\n  rule \"cold\" \"demand\" (cases 1 (case - (move \"firing\")))\n  rule \"cold\" \"flame-failure\" (cases 1 (case - (stay)))\n  rule \"cold\" \"release\" (cases 1 (case - (stay)))\n  rule \"cold\" \"reset\" (cases 1 (case - (stay)))\n  rule \"firing\" \"demand\" (cases 1 (case - (stay)))\n  rule \"firing\" \"flame-failure\" (cases 1 (case - (move \"locked-out\")))\n  rule \"firing\" \"release\" (cases 2 (case (or 2 (holds (fact \"heating-wants\")) (holds (fact \"water-wants\"))) (stay)) (case - (move \"cold\")))\n  rule \"firing\" \"reset\" (cases 1 (case - (stay)))\n  rule \"locked-out\" \"demand\" (cases 1 (case - (refuse \"locked-out\")))\n  rule \"locked-out\" \"flame-failure\" (cases 1 (case - (stay)))\n  rule \"locked-out\" \"release\" (cases 1 (case - (stay)))\n  rule \"locked-out\" \"reset\" (cases 1 (case - (move \"cold\")))\ndeadlines 0\n",
+  "start": ["extinguish"],
+  "vectors": [
+    {"from":"cold","event":"demand","config":{},"facts":{},"outcome":"move","current":"firing","commands":["ignite"]},
+    {"from":"cold","event":"release","config":{},"facts":{},"outcome":"stay","current":"cold","commands":[]},
+    {"from":"cold","event":"flame-failure","config":{},"facts":{},"outcome":"stay","current":"cold","commands":[]},
+    {"from":"cold","event":"reset","config":{},"facts":{},"outcome":"stay","current":"cold","commands":[]},
+    {"from":"firing","event":"demand","config":{},"facts":{},"outcome":"stay","current":"firing","commands":[]},
+    {"from":"firing","event":"release","config":{},"facts":{"heating-wants":false,"water-wants":false},"outcome":"move","current":"cold","commands":["extinguish"]},
+    {"from":"firing","event":"release","config":{},"facts":{"heating-wants":false,"water-wants":true},"outcome":"stay","current":"firing","commands":[]},
+    {"from":"firing","event":"release","config":{},"facts":{"heating-wants":true,"water-wants":false},"outcome":"stay","current":"firing","commands":[]},
+    {"from":"firing","event":"release","config":{},"facts":{"heating-wants":true,"water-wants":true},"outcome":"stay","current":"firing","commands":[]},
+    {"from":"firing","event":"flame-failure","config":{},"facts":{},"outcome":"move","current":"locked-out","commands":["extinguish","latch-lockout"]},
+    {"from":"firing","event":"reset","config":{},"facts":{},"outcome":"stay","current":"firing","commands":[]},
+    {"from":"locked-out","event":"demand","config":{},"facts":{},"outcome":"refuse","refusal":"locked-out","current":"locked-out","commands":[]},
+    {"from":"locked-out","event":"release","config":{},"facts":{},"outcome":"stay","current":"locked-out","commands":[]},
+    {"from":"locked-out","event":"flame-failure","config":{},"facts":{},"outcome":"stay","current":"locked-out","commands":[]},
+    {"from":"locked-out","event":"reset","config":{},"facts":{},"outcome":"move","current":"cold","commands":["extinguish"]}
+  ],
+  "alarms": []
+}

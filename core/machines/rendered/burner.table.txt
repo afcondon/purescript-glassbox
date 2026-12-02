@@ -1,0 +1,44 @@
+machine  burner
+title    "Boiler burner"
+format   3
+initial  cold
+
+STATES        LABEL       ON ENTRY                   ON EXIT
+  cold        Cold        extinguish
+  firing      Firing      ignite
+  locked-out  Locked out  extinguish, latch-lockout
+
+EVENTS           SOURCE   LABEL
+  demand         runtime  a circuit asks for heat
+  release        runtime  a circuit gives up its demand
+  flame-failure  runtime  the flame was lost
+  reset          user
+
+FACTS            KIND   MEANING
+  heating-wants  truth  The heating circuit it serves wants heat
+  water-wants    truth  The hot water circuit it serves wants heat
+
+REFUSALS      MEANING
+  locked-out  the burner has locked out; reset it first
+
+COMMANDS         MEANING
+  ignite         Light the burner
+  extinguish     Put the burner out
+  latch-lockout  Latch the lockout and tell the circuits
+
+GRID   rows are states, columns are events
+                demand       release  flame-failure  reset
+  > cold        firing       .        .              .
+    firing      .            [1]      locked-out     .
+    locked-out  !locked-out  .        .              cold
+
+KEY
+  >     the initial state
+  .     stay — the event is declared here and does nothing
+  !tag  refuse with that tag — see REFUSALS
+  [n]   guarded, or declared twice — see CASES
+
+CASES
+  [1]  firing on release
+         when heating-wants or water-wants  stay
+         else                               -> cold

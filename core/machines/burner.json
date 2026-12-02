@@ -1,0 +1,217 @@
+{
+  "glassbox": 3,
+  "id": "burner",
+  "title": "Boiler burner",
+  "notes": [
+    "The one burner two circuits share. It fires on a demand and goes out on a release, unless",
+    "a circuit still wants heat: `heating-wants` and `water-wants` are not the host's to report",
+    "but derived by the ensemble (`core/ensembles/boiler.ensemble`) from the states of the",
+    "circuits it serves. A flame failure locks it out, and the lockout is routed back to both",
+    "circuits as `faults`.",
+    "",
+    "`locked-out` refuses a demand rather than holding it: a lockout is reset by a person, and a",
+    "circuit that wanted heat meanwhile is in fault itself."
+  ],
+  "initial": "cold",
+  "states": [
+    {
+      "id": "cold",
+      "label": "Cold",
+      "entry": [
+        "extinguish"
+      ]
+    },
+    {
+      "id": "firing",
+      "label": "Firing",
+      "entry": [
+        "ignite"
+      ]
+    },
+    {
+      "id": "locked-out",
+      "label": "Locked out",
+      "entry": [
+        "extinguish",
+        "latch-lockout"
+      ]
+    }
+  ],
+  "events": [
+    {
+      "id": "demand",
+      "label": "a circuit asks for heat",
+      "source": "runtime"
+    },
+    {
+      "id": "release",
+      "label": "a circuit gives up its demand",
+      "source": "runtime"
+    },
+    {
+      "id": "flame-failure",
+      "label": "the flame was lost",
+      "source": "runtime"
+    },
+    {
+      "id": "reset",
+      "label": "reset",
+      "source": "user"
+    }
+  ],
+  "facts": [
+    {
+      "id": "heating-wants",
+      "label": "The heating circuit it serves wants heat",
+      "kind": "truth"
+    },
+    {
+      "id": "water-wants",
+      "label": "The hot water circuit it serves wants heat",
+      "kind": "truth"
+    }
+  ],
+  "refusals": [
+    {
+      "id": "locked-out",
+      "text": "the burner has locked out; reset it first"
+    }
+  ],
+  "commands": [
+    {
+      "id": "ignite",
+      "label": "Light the burner"
+    },
+    {
+      "id": "extinguish",
+      "label": "Put the burner out"
+    },
+    {
+      "id": "latch-lockout",
+      "label": "Latch the lockout and tell the circuits"
+    }
+  ],
+  "rules": [
+    {
+      "from": "cold",
+      "on": "demand",
+      "cases": [
+        {
+          "to": "firing"
+        }
+      ]
+    },
+    {
+      "from": "cold",
+      "on": "release",
+      "cases": [
+        {
+          "stay": true
+        }
+      ]
+    },
+    {
+      "from": "cold",
+      "on": "flame-failure",
+      "cases": [
+        {
+          "stay": true
+        }
+      ]
+    },
+    {
+      "from": "cold",
+      "on": "reset",
+      "cases": [
+        {
+          "stay": true
+        }
+      ]
+    },
+    {
+      "from": "firing",
+      "on": "demand",
+      "cases": [
+        {
+          "stay": true
+        }
+      ]
+    },
+    {
+      "from": "firing",
+      "on": "release",
+      "cases": [
+        {
+          "when": {
+            "any": [
+              {
+                "fact": "heating-wants"
+              },
+              {
+                "fact": "water-wants"
+              }
+            ]
+          },
+          "stay": true
+        },
+        {
+          "to": "cold"
+        }
+      ]
+    },
+    {
+      "from": "firing",
+      "on": "flame-failure",
+      "cases": [
+        {
+          "to": "locked-out"
+        }
+      ]
+    },
+    {
+      "from": "firing",
+      "on": "reset",
+      "cases": [
+        {
+          "stay": true
+        }
+      ]
+    },
+    {
+      "from": "locked-out",
+      "on": "demand",
+      "cases": [
+        {
+          "refuse": "locked-out"
+        }
+      ]
+    },
+    {
+      "from": "locked-out",
+      "on": "release",
+      "cases": [
+        {
+          "stay": true
+        }
+      ]
+    },
+    {
+      "from": "locked-out",
+      "on": "flame-failure",
+      "cases": [
+        {
+          "stay": true
+        }
+      ]
+    },
+    {
+      "from": "locked-out",
+      "on": "reset",
+      "cases": [
+        {
+          "to": "cold"
+        }
+      ]
+    }
+  ]
+}

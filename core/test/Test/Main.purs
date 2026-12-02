@@ -45,6 +45,7 @@ import Test.Unit.Commands (commandUnits)
 import Test.Unit.Conformance (conformanceUnits)
 import Test.Unit.Drive (driveUnits)
 import Test.Unit.Edges (edgeUnits)
+import Test.Unit.Ensemble (ensembleUnits)
 import Test.Unit.DSL (dslUnits, roundTripsMachine)
 import Test.Unit.Export (exportUnits)
 import Test.Unit.Host (hostUnits)
@@ -76,7 +77,7 @@ readMachine name = do
 -- | The artifacts every corpus-wide check runs over. `itajara-loop` is the
 -- | sixth: the looper daemon's phase machine, written for the Rust runtime.
 corpus :: Array String
-corpus = [ "loop.json", "car-radio.json", "elevator.json", "washing-machine.json", "heating.json", "itajara-loop.json" ]
+corpus = [ "loop.json", "car-radio.json", "elevator.json", "washing-machine.json", "heating.json", "itajara-loop.json", "hot-water.json", "burner.json" ]
 
 loadOrDie :: String -> Effect Spec
 loadOrDie name = do
@@ -483,6 +484,7 @@ main = do
     , lowerUnits
     , kindsUnits
     , hostUnits
+    , ensembleUnits
     , properties
     ]
   let results = join groups

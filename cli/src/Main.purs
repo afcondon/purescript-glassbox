@@ -46,6 +46,8 @@ import Node.FS.Perms (permsAll)
 import Node.FS.Sync (mkdir', readTextFile, readdir, writeTextFile)
 import Node.Path (FilePath, concat)
 import Node.Process (argv, setExitCode)
+import Glassbox.CLI.Read (Machine, readMachines)
+import Glassbox.CLI.Ensemble (ensembleCmd)
 
 main :: Effect Unit
 main = do
@@ -65,7 +67,9 @@ main = do
       vocabularyCmd inDir outDir prefix defaultRegenerate
     [ "vocabulary", inDir, outDir, prefix, how ] ->
       vocabularyCmd inDir outDir prefix how
-    rest -> withConfig rest
+    rest -> case Array.uncons rest of
+      Just { head: "ensemble", tail } -> ensembleCmd tail
+      _ -> withConfig rest
 
 -- | The subcommands that take a config assignment after their fixed arguments.
 withConfig :: Array String -> Effect Unit
@@ -111,6 +115,14 @@ usage = do
   error "      each machine's alphabet as a PureScript module of rows."
   error "      regen-command is written into the generated header; give the"
   error "      caller's own command for it, not this one."
+  error ""
+  error "  ensemble lint  <ensemble> <machines-dir>"
+  error "  ensemble text  <ensemble>                   its canonical text form, on stdout"
+  error "  ensemble json  <ensemble>                   its JSON form, on stdout"
+  error "  ensemble run   <ensemble> <machines-dir> <population.json> [--events]"
+  error "  ensemble lower tla <ensemble> <machines-dir> <population.json> <out-dir>"
+  error "      an ensemble is a .ensemble (text) or .ensemble.json file; a population"
+  error "      is the host's instances, pairs and a dry host, for running and lowering."
   error ""
   error "Invoked as: spago run -p glassbox-cli -- <subcommand> ..."
   setExitCode 1
@@ -362,36 +374,6 @@ vocabularyCmd inDir outDir prefix how = do
     log $ name <> ".json  ->  " <> concat [ outDir, file ]
 
 -- ---------------------------------------------------------------------------
-
-type Machine = { name :: String, spec :: Spec }
-
--- | Every `*.json` in a directory, decoded through the real codec.
--- |
--- | Decoding rather than reading the JSON directly is the point: a tool that
--- | parsed the file its own way could describe a machine the runtime would
--- | reject. This one can only emit what Glassbox itself accepts.
-readMachines :: FilePath -> Effect (Array Machine)
-readMachines dir = do
-  entries <- readdir dir
-  let names = sort (filter (_ /= "") (map basename entries))
-  results <- traverse decode names
-  pure (concatJust results)
-  where
-  basename entry = case stripSuffix (Pattern ".json") entry of
-    Just n -> n
-    Nothing -> ""
-
-  decode name = do
-    source <- readTextFile UTF8 (concat [ dir, name <> ".json" ])
-    case parseSpec source of
-      Left err -> do
-        error $ "!! " <> name <> ".json: " <> err
-        setExitCode 1
-        pure Nothing
-      Right spec -> pure (Just { name, spec })
-
-concatJust :: forall a. Array (Maybe a) -> Array a
-concatJust = mapMaybe identity
 
 lastSegment :: FilePath -> String
 lastSegment path = case Array.last (filter (_ /= "") (split (Pattern "/") path)) of

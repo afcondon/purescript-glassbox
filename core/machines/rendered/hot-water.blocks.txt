@@ -1,0 +1,62 @@
+# The HOT WATER circuit of a boiler: the half `heating.json` said it could not be written beside.
+# It is written alone, exactly as the heating circuit is, and it knows nothing of the burner
+# except to ask for it on entry to `reheating` and to give it up on entry to anything else.
+# Sharing the burner with the heating circuit is not this machine's business: it is said in
+# `core/ensembles/boiler.ensemble`, which routes `burner-on` and `burner-off` to the burner
+# and lets the burner see both circuits before it goes out.
+
+machine  hot-water  "Hot water circuit"
+format   3
+initial  off
+
+states
+  off        "Off"
+  satisfied  "Cylinder up to temperature"
+  reheating  "Reheating the cylinder"
+  fault      "Fault"
+
+events
+  mode           user
+  cylinder-cold  runtime  "cylinder thermostat calls"
+  cylinder-hot   runtime  "cylinder thermostat satisfied"
+  faults         runtime  "boiler fault"
+  reset          user
+
+facts
+  scheduled-on  truth  "The timer says hot water is wanted"
+
+refusals
+  in-fault  "the boiler has locked out; reset it first"
+
+commands
+  valve-open    "Open the cylinder's zone valve"
+  valve-closed  "Close the cylinder's zone valve"
+  burner-on     "Ask for the burner"
+  burner-off    "Give up the burner"
+
+off:
+  entry  valve-closed, burner-off
+  mode                                -> satisfied
+  cylinder-cold, cylinder-hot, reset  -> stay
+  faults                              -> fault
+
+satisfied:
+  entry  valve-closed, burner-off
+  mode                                    -> off
+  cylinder-cold        when scheduled-on  -> reheating
+                       else               -> stay
+  cylinder-hot, reset                     -> stay
+  faults                                  -> fault
+
+reheating:
+  entry  valve-open, burner-on
+  mode                  -> off
+  cylinder-cold, reset  -> stay
+  cylinder-hot          -> satisfied
+  faults                -> fault
+
+fault:
+  entry  valve-closed, burner-off
+  mode                                 -> refuse in-fault
+  cylinder-cold, cylinder-hot, faults  -> stay
+  reset                                -> off
