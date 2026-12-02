@@ -12,15 +12,14 @@ module Glassbox.CLI.Ensemble
 
 import Prelude
 
-import Data.Array (elem, filter, find, length, null, snoc)
+import Data.Array (length, null, snoc)
 import Data.Array as Array
 import Data.Either (Either(..))
-import Data.Foldable (for_, foldl)
+import Data.Foldable (for_, foldl, lookup)
 import Data.Maybe (Maybe(..), maybe)
-import Data.String (Pattern(..), joinWith, stripSuffix)
+import Data.String (Pattern(..), joinWith, split, stripSuffix)
 import Data.String.CodeUnits as CodeUnits
 import Data.Tuple (Tuple(..))
-import Data.Foldable (lookup)
 import Effect (Effect)
 import Effect.Console (error, log)
 import Glassbox.CLI.Read (readMachines)
@@ -157,7 +156,7 @@ traceText events joint = joinWith "\n" (eventLines <> [ "PLAN:", "" ] <> map lin
 lowerCmd :: FilePath -> FilePath -> FilePath -> FilePath -> Effect Unit
 lowerCmd file dir populationFile outDir = withEnsemble file \ensemble -> withPopulation populationFile \population -> do
   machines <- readMachines dir
-  case lowerEnsembleTla { source: file } ensemble (map _.spec machines) population of
+  case lowerEnsembleTla { source: lastSegment file <> " and " <> lastSegment populationFile } ensemble (map _.spec machines) population of
     Left problems -> do
       error ("NOT LOWERED: " <> file)
       for_ problems \p -> error ("  " <> p)
@@ -168,6 +167,13 @@ lowerCmd file dir populationFile outDir = withEnsemble file \ensemble -> withPop
         writeTextFile UTF8 (concat [ outDir, m.name <> ".tla" ]) m.text
         for_ m.config \c -> writeTextFile UTF8 (concat [ outDir, m.name <> ".cfg" ]) c
         log (file <> "  ->  " <> concat [ outDir, m.name <> ".tla" ])
+
+-- | The file's own name, not where on somebody's disk it was: a generated
+-- | file is committed.
+lastSegment :: FilePath -> String
+lastSegment path = case Array.last (Array.filter (_ /= "") (split (Pattern "/") path)) of
+  Just seg -> seg
+  Nothing -> path
 
 unInstance :: InstanceId -> String
 unInstance (InstanceId i) = i

@@ -22,6 +22,7 @@ import Glassbox.Codec.JSON (parseSpec)
 import Glassbox.Ensemble (Direction(..), Ensemble, InstanceId(..), Machines, RelationId(..), RoleId(..), machinesFor)
 import Glassbox.Ensemble.Codec (Population, decodeEnsemble, encodeEnsemble, groundAt, parsePopulation)
 import Glassbox.Ensemble.Lint (checkGround, lintEnsemble, reportRoles)
+import Glassbox.Ensemble.Lower.TLA (lowerEnsembleTla)
 import Glassbox.Ensemble.Run (Cause(..), Joint, Line, inject, seat, settle, stateOf)
 import Glassbox.Ensemble.Text (parseText, printText)
 import Glassbox.Host (agrees)
@@ -204,6 +205,17 @@ ensembleUnits = do
       r <- check "and one it does not hold on is dropped"
         (finalBurner b == Right (StateId "cold"))
 
-      pure [ a, b1, b2, b3, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r ]
+      -- Lowering: one module per machine (their existing lowerings) and one
+      -- for the ensemble, with the property TLC checks.
+      t <- check "the boiler and its population lower to TLA+: three machine modules and the ensemble's"
+        ( case lowerEnsembleTla { source: "boiler.ensemble" } b.ensemble b.specs b.population of
+            Right modules ->
+              map _.name modules == [ "BurnerMachine", "HeatingMachine", "HotWaterMachine", "BoilerEnsemble" ]
+                && any (\md -> contains (Pattern "ComesToRest == <>Rest") md.text) modules
+                && any (\md -> contains (Pattern "M_Heating!Step(state[i], d.event, ConfigOf(i), Facts(i, d))") md.text) modules
+            Left _ -> false
+        )
+
+      pure [ a, b1, b2, b3, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r, t ]
   where
   wrap = FactId

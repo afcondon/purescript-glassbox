@@ -25,7 +25,7 @@ import Data.String.Pattern (Pattern(..))
 import Effect (Effect)
 import Glassbox.Lint (lint, lintWith, accepts, rejections, warnings)
 import Data.Tuple (Tuple(..))
-import Glassbox.Spec (Clock(..), ConfigId(..), Expr(..), Guard(..), Spec, StateId(..), Value(..))
+import Glassbox.Spec (Clock(..), ConfigId(..), Expr(..), Guard(..), Spec, Value(..))
 import Test.Fixture (always, blank, bool, cfg, command, doing, ev, refusal, refuse, sid, st, stay, to)
 import Test.Harness (check, section)
 
@@ -196,8 +196,8 @@ lintUnits = do
   s' <- check "a state reached only under a non-default assignment is named with that assignment"
     (warnedBy "reachability" "`wing` is reached only when `wide = true`, not under the declared defaults" configured)
   t <- check "and under that assignment as the baseline it is not mentioned"
-    ( not (any (\f -> contains (Pattern "`wing`") f.message) (lintWith [ Tuple (ConfigId "wide") (bool true) ] configured))
-        && any (\f -> contains (Pattern "`ghost` cannot be reached") f.message) (lintWith [ Tuple (ConfigId "wide") (bool true) ] configured)
+    ( not (any (\finding -> contains (Pattern "`wing`") finding.message) (lintWith [ Tuple (ConfigId "wide") (bool true) ] configured))
+        && any (\finding -> contains (Pattern "`ghost` cannot be reached") finding.message) (lintWith [ Tuple (ConfigId "wide") (bool true) ] configured)
     )
   u <- check "none of which gates the boot"
     (accepts configured)

@@ -64,7 +64,7 @@ module Glassbox.Ensemble.Run
 
 import Prelude
 
-import Data.Array (catMaybes, concatMap, cons, elem, filter, find, foldl, index, length, nub, null, reverse, snoc, sort, sortBy, takeWhile, uncons)
+import Data.Array (catMaybes, concatMap, elem, filter, find, foldl, index, length, nub, null, reverse, snoc, sort, sortBy, takeWhile, uncons)
 import Data.Array as Array
 import Data.Either (Either(..))
 import Data.Foldable (foldMap)
@@ -83,7 +83,6 @@ import Glassbox.Ensemble
   , Pair
   , Path
   , Quantifier(..)
-  , RoleId
   , Route
   , deliveryFacts
   , derivedFor

@@ -17,18 +17,17 @@ module Glassbox.CLI (main) where
 
 import Prelude
 
-import Data.Array (drop, filter, length, mapMaybe, null, sort)
+import Data.Array (drop, filter, length, null)
 import Data.Array as Array
 import Data.Either (Either(..))
 import Data.Foldable (foldl, for_, or)
 import Data.Maybe (Maybe(..))
-import Data.String (Pattern(..), indexOf, joinWith, split, splitAt, stripSuffix)
+import Data.String (Pattern(..), indexOf, joinWith, split, splitAt)
 import Data.Number as Number
 import Data.Traversable (traverse)
 import Data.Tuple (Tuple(..))
 import Effect (Effect)
 import Effect.Console (error, log)
-import Glassbox.Codec.JSON (parseSpec)
 import Glassbox.Canonical (canonicalBytes)
 import Glassbox.Conformance (printSuite, suiteFor)
 import Glassbox.Export.Embed (embedModule)
@@ -40,10 +39,10 @@ import Glassbox.Export.PureScript (moduleNameFor, vocabularyModule)
 import Glassbox.Lint (explain, lintWith, rejections, warnings)
 import Glassbox.Lower.SMT (lowerSmt, tableSmt)
 import Glassbox.Lower.TLA (lowerTla, tableTla)
-import Glassbox.Spec (ConfigId(..), EventId(..), Spec, StateId(..), Value(..), valueToString)
+import Glassbox.Spec (ConfigId(..), EventId(..), StateId(..), Value(..), valueToString)
 import Node.Encoding (Encoding(..))
 import Node.FS.Perms (permsAll)
-import Node.FS.Sync (mkdir', readTextFile, readdir, writeTextFile)
+import Node.FS.Sync (mkdir', readTextFile, writeTextFile)
 import Node.Path (FilePath, concat)
 import Node.Process (argv, setExitCode)
 import Glassbox.CLI.Read (Machine, readMachines)
