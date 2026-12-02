@@ -38,6 +38,7 @@ module Glassbox.Ensemble.Codec
   , DryHost
   , parsePopulation
   , groundAt
+  , groundAfter
   ) where
 
 import Prelude
@@ -45,9 +46,12 @@ import Prelude
 import Data.Argonaut.Core (Json)
 import Data.Argonaut.Core as J
 import Data.Argonaut.Parser as JP
-import Data.Array (catMaybes, elem)
+import Data.Array (elem)
+import Data.Set (Set)
+import Data.Set as Set
 import Data.Either (Either(..), note)
 import Data.Maybe (Maybe(..), fromMaybe, maybe)
+import Data.Int (fromNumber, toNumber)
 import Data.Traversable (traverse)
 import Data.Tuple (Tuple(..))
 import Foreign.Object as Object
@@ -69,6 +73,7 @@ import Glassbox.Ensemble
   , Route
   , Setting
   , ensembleVersion
+  , ensembleVersionFor
   )
 import Glassbox.Spec (CommandId(..), ConfigId(..), EventId(..), FactId(..), RefusalId(..), StateId(..), Value(..))
 
@@ -87,7 +92,7 @@ printEnsemblePretty = J.stringifyWithIndent 2 <<< encodeEnsemble
 
 encodeEnsemble :: Ensemble -> Json
 encodeEnsemble e = obj
-  ( [ Tuple "glassbox-ensemble" (J.fromNumber 1.0)
+  ( [ Tuple "glassbox-ensemble" (J.fromNumber (toNumber (ensembleVersionFor e)))
     , Tuple "id" (J.fromString e.id)
     , Tuple "title" (J.fromString e.title)
     ]
@@ -117,6 +122,7 @@ encodeEnsemble e = obj
         <> maybe [] (\a -> [ Tuple "answered" (str (unEvent a)) ]) r.answered
         <> [ Tuple "event" (str (unEvent r.event)) ]
         <> path r.path
+        <> maybe [] (\w -> [ Tuple "where" (str (unPairFact w)) ]) r.whose
         <> (if r.set == [] then [] else [ Tuple "set" (J.fromArray (map setting r.set)) ])
     )
   setting (s :: Setting) = obj [ Tuple "fact" (str (unFact s.fact)), Tuple "pair" (str (unPairFact s.pair)) ]
@@ -128,6 +134,7 @@ encodeEnsemble e = obj
         <> path d.path
         <> maybe [] (\w -> [ Tuple "where" (str (unPairFact w)) ]) d.whose
         <> maybe [] (\ss -> [ Tuple "in" (J.fromArray (map (str <<< unState) ss)) ]) d.states
+        <> maybe [] (\w -> [ Tuple "wakes" (obj ([ Tuple "event" (str (unEvent w.event)) ] <> maybe [] (\b -> [ Tuple "when" (J.fromBoolean b) ]) w.when)) ]) d.wake
     )
   holding (h :: Holding) = obj [ Tuple "role" (str (unRole h.role)), Tuple "refusal" (str (unRefusal h.refusal)) ]
   path (p :: Path) = [ Tuple (directionText p.direction) (str (unRelation p.relation)) ]
@@ -137,7 +144,7 @@ decodeEnsemble :: Json -> Either String Ensemble
 decodeEnsemble json = do
   o <- note "an ensemble is a JSON object" (J.toObject json)
   version <- note "glassbox-ensemble: the format version, a number" (Object.lookup "glassbox-ensemble" o >>= J.toNumber)
-  when (version > 1.0) (Left ("glassbox-ensemble: format version " <> show version <> "; this build reads " <> show ensembleVersion))
+  when (version > toNumber ensembleVersion) (Left ("glassbox-ensemble: format version " <> show version <> "; this build reads " <> show ensembleVersion))
   id <- requiredString o "id"
   notes <- listOf o "notes" (note "a note is a string" <<< J.toString)
   roles <- listOf o "roles" role
@@ -145,17 +152,19 @@ decodeEnsemble json = do
   routes <- listOf o "routes" route
   derived <- listOf o "derived" derivedFact
   holding <- listOf o "holding" holdingOf
-  pure
-    { version: 1
-    , id
-    , title: fromMaybe id (stringAt o "title")
-    , notes
-    , roles
-    , relations
-    , routes
-    , derived
-    , holding
-    }
+  let
+    read =
+      { version: fromMaybe 1 (fromNumber version)
+      , id
+      , title: fromMaybe id (stringAt o "title")
+      , notes
+      , roles
+      , relations
+      , routes
+      , derived
+      , holding
+      }
+  pure (read { version = max 1 (ensembleVersionFor read) })
   where
   role j = do
     o <- object "a role" j
@@ -189,6 +198,7 @@ decodeEnsemble json = do
       , answered: map EventId (stringAt o "answered")
       , event: EventId event
       , path
+      , whose: map PairFactId (stringAt o "where")
       , set
       }
   derivedFact j = do
@@ -205,7 +215,13 @@ decodeEnsemble json = do
     states <- case Object.lookup "in" o of
       Nothing -> Right Nothing
       Just sj -> Just <$> (note "in: an array of state ids" (J.toArray sj) >>= traverse (map StateId <<< note "a state id is a string" <<< J.toString))
-    pure { role: RoleId r, fact: FactId fact, quantifier, path, whose: map PairFactId (stringAt o "where"), states }
+    wake <- case Object.lookup "wakes" o of
+      Nothing -> Right Nothing
+      Just wj -> do
+        wo <- object "wakes" wj
+        event <- requiredString wo "event"
+        pure (Just { event: EventId event, when: Object.lookup "when" wo >>= J.toBoolean })
+    pure { role: RoleId r, fact: FactId fact, quantifier, path, whose: map PairFactId (stringAt o "where"), states, wake }
   holdingOf j = do
     o <- object "a holding" j
     r <- requiredString o "role"
@@ -253,7 +269,7 @@ type Population =
       , facts :: Array (Tuple PairFactId PairFactValue)
       }
   , host :: DryHost
-  , script :: Array { instance :: InstanceId, event :: EventId }
+  , script :: Array { instance :: InstanceId, event :: EventId, set :: Array (Tuple FactId Boolean) }
   }
 
 parsePopulation :: String -> Either String Population
@@ -283,7 +299,10 @@ parsePopulation text = do
     so <- object "a scripted event" j
     i <- requiredString so "instance"
     e <- requiredString so "event"
-    pure { instance: InstanceId i, event: EventId e }
+    set <- case Object.lookup "set" so >>= J.toObject of
+      Nothing -> Right []
+      Just fo -> traverse (\(Tuple k v) -> map (Tuple (FactId k)) (note ("script set." <> k <> ": true or false") (J.toBoolean v))) (Object.toUnfoldable fo)
+    pure { instance: InstanceId i, event: EventId e, set }
   pure { instances, pairs, host: { answers }, script }
   where
   pairFactValue (Tuple k v) = case J.toBoolean v of
@@ -305,15 +324,24 @@ parsePopulation text = do
 -- | performances have happened: an `until` pair fact is false once the
 -- | pair's first instance has performed its command.
 groundAt :: Population -> Array (Tuple InstanceId CommandId) -> Ground
-groundAt population performed =
+groundAt population performed = groundWith population (\done -> done `elem` performed)
+
+-- | `groundAt`, for a host that keeps what has been performed as a set. The
+-- | array form searches the whole of `performed` for every `until` pair at
+-- | every step, which grows with the run.
+groundAfter :: Population -> Set (Tuple InstanceId CommandId) -> Ground
+groundAfter population performed = groundWith population (\done -> Set.member done performed)
+
+groundWith :: Population -> (Tuple InstanceId CommandId -> Boolean) -> Ground
+groundWith population wasPerformed =
   { instances: map (\i -> { id: i.id, role: i.role, config: i.config, facts: i.facts }) population.instances
   , pairs: map pair population.pairs
   }
   where
-  pair p = { relation: p.relation, from: p.from, to: p.to, facts: catMaybes (map (fact p.from) p.facts) }
-  fact from (Tuple k v) = Just case v of
+  pair p = { relation: p.relation, from: p.from, to: p.to, facts: map (fact p.from) p.facts }
+  fact from (Tuple k v) = case v of
     Constant b -> Tuple k b
-    Until c -> Tuple k (not (Tuple from c `elem` performed))
+    Until c -> Tuple k (not (wasPerformed (Tuple from c)))
 
 -- =============================================================================
 -- Helpers

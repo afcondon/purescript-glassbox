@@ -36,6 +36,8 @@ module Glassbox.Ensemble.Lint
   , reportRoles
   , reportRelations
   , checkGround
+  , checkScript
+  , checkInjection
   ) where
 
 import Prelude
@@ -63,6 +65,7 @@ import Glassbox.Ensemble
   )
 import Glassbox.Host (VocabularyReport, class Labels, reportAgainst)
 import Glassbox.Lint (Finding, Severity(..), lint)
+import Glassbox.Ensemble.Codec (Population)
 import Glassbox.Spec (CommandId(..), EventId(..), FactId(..), Kind(..), RefusalId(..), Spec, StateId(..), eventIds, ruleFor, stateIds)
 import Prim.RowList (class RowToList)
 import Type.Proxy (Proxy)
@@ -111,6 +114,7 @@ lintEnsemble ensemble specs = case machinesFor ensemble specs of
                         <> map (\s -> warn "routes" ("the route " <> name <> " delivers " <> quoteEvent r.event <> ", which " <> quoteState s <> " of " <> show target.id <> " has no rule for"))
                           (if r.event `elem` eventIds target then filter (\s -> not (isJust (ruleFor target s r.event))) (stateIds target) else [])
                         <> concatMap (setting name target r.path) r.set
+                        <> maybe [] (\w -> if pairFactDeclared r.path.relation w then [] else [ reject "routes" ("the route " <> name <> " follows only the pairs where " <> quotePair w <> " holds, which " <> quote r.path.relation <> " does not declare") ]) r.whose
 
   setting name target path s =
     (if declaredTruth target s.fact then [] else [ reject "routes" ("the route " <> name <> " sets " <> quoteFact s.fact <> ", which " <> show target.id <> " does not declare as a truth fact") ])
@@ -134,9 +138,17 @@ lintEnsemble ensemble specs = case machinesFor ensemble specs of
               Just _ ->
                 (if sendingRole ensemble d.path == Just d.role then [] else [ reject "derived" (name <> " follows " <> pathText d.path <> ", which does not start at " <> quoteRole d.role) ])
                   <> maybe [] (\w -> if pairFactDeclared d.path.relation w then [] else [ reject "derived" (name <> " filters on " <> quotePair w <> ", which " <> quote d.path.relation <> " does not declare") ]) d.whose
+                  <> wakeFindings name spec d
                   <> case receivingRole ensemble d.path >>= \role -> Map.lookup role machines of
                     Nothing -> []
                     Just far -> map (\s -> reject "derived" (name <> " names the state " <> quoteState s <> ", which " <> show far.id <> " does not declare")) (filter (\s -> not (s `elem` stateIds far)) (maybe [] identity d.states))
+
+  wakeFindings name spec d = case d.wake of
+    Nothing -> []
+    Just w ->
+      if not (w.event `elem` eventIds spec) then [ reject "derived" (name <> " wakes its instance with " <> quoteEvent w.event <> ", which its machine does not declare") ]
+      else map (\s -> warn "derived" (name <> " wakes its instance with " <> quoteEvent w.event <> ", which " <> quoteState s <> " of " <> show spec.id <> " has no rule for"))
+        (filter (\s -> not (isJust (ruleFor spec s w.event))) (stateIds spec))
 
   holding machines = concatMap
     ( \h -> case Map.lookup h.role machines of
@@ -226,6 +238,24 @@ checkGround ensemble ground =
     Just actual
       | actual == role -> []
       | otherwise -> [ "the " <> which <> " end of a pair of " <> show rel <> " is " <> show i <> ", a " <> show actual <> ", not a " <> show role ]
+
+-- | The population's scripted events, before they run: each names an
+-- | instance there is, and sets only delivery facts of its role. A fact no
+-- | route sets is a host fact, and belongs with the instance's facts, where
+-- | it holds for every step and not for one delivery.
+checkScript :: Ensemble -> Population -> Array String
+checkScript ensemble population = concatMap one population.script
+  where
+  one s = case find (\i -> i.id == s.instance) population.instances of
+    Nothing -> [ "a scripted event goes to " <> show s.instance <> ", which is not an instance" ]
+    Just i -> checkInjection ensemble i.role (map (\(Tuple f _) -> f) s.set)
+
+-- | Facts an injected event may set on an instance of this role: delivery
+-- | facts (those some route sets), and no others.
+checkInjection :: Ensemble -> RoleId -> Array FactId -> Array String
+checkInjection ensemble role facts =
+  map (\f -> "an injected event sets " <> quoteFact f <> " on a " <> quoteRole role <> ", which no route of the ensemble sets: it is not a delivery fact, so give it as a fact of the instance")
+    (filter (\f -> not (f `elem` deliveryFacts ensemble role)) facts)
 
 -- =============================================================================
 

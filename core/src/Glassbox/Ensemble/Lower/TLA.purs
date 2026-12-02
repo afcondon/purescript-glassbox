@@ -113,8 +113,8 @@ ensembleModule settings ensemble roleSpecs population =
 
   body =
     [ ""
-    , "VARIABLES state, queue, pending, held, issued, performed, scripted"
-    , "vars == <<state, queue, pending, held, issued, performed, scripted>>"
+    , "VARIABLES state, queue, pending, held, issued, performed, scripted, seen"
+    , "vars == <<state, queue, pending, held, issued, performed, scripted, seen>>"
     , ""
     , "Instances == " <> set (map instanceText instances)
     , "Role == " <> function (map (\i -> Tuple (instanceText i) (roleText (roleOfInstance i))) instances)
@@ -131,17 +131,29 @@ ensembleModule settings ensemble roleSpecs population =
     , "ConfigOf(i) == " <> caseOf (map (\i -> Tuple ("i = " <> instanceText i) (configFunction i)) instances) "<<>>"
     , "HostFacts(i) == " <> caseOf (map (\i -> Tuple ("i = " <> instanceText i) (hostFacts i)) instances) "<<>>"
     , "Answer(c) == " <> caseOf (map (\(Tuple c e) -> Tuple ("c = " <> commandText c) (eventText e)) population.host.answers) "\"\""
-    , "Script == <<" <> joinWith ", " (map (\s -> delivery (instanceText s.instance) (eventText s.event) "\"\"" "0") population.script) <> ">>"
+    , "Script == <<" <> joinWith ", " (map (\s -> deliveryWith (instanceText s.instance) (eventText s.event) "\"\"" "0" (function (map (\(Tuple f b) -> Tuple (quoted (unFact f)) (if b then "TRUE" else "FALSE")) s.set))) population.script) <> ">>"
     , ""
     , "\\* Derived facts, over the joint state."
+    , "\\* DerivedIn reads a given joint state `st` and set of performed commands"
+    , "\\* `done`, so that a wake can compare the value after a step with the value"
+    , "\\* the instance last saw."
     , "Reach(i, rel, along) == IF along THEN {p[2] : p \\in {q \\in Related(rel) : q[1] = i}} ELSE {p[1] : p \\in {q \\in Related(rel) : q[2] = i}}"
-    , "ReachWhere(i, rel, along, w) == IF along"
-    , "  THEN {p[2] : p \\in {q \\in Related(rel) : q[1] = i /\\ PairFact(rel, q[1], q[2], w)}}"
-    , "  ELSE {p[1] : p \\in {q \\in Related(rel) : q[2] = i /\\ PairFact(rel, q[1], q[2], w)}}"
-    , "Derived(i, f) == " <> caseOf (map derivedArm ensemble.derived) "FALSE"
+    , "ReachWhere(done, i, rel, along, w) == IF along"
+    , "  THEN {p[2] : p \\in {q \\in Related(rel) : q[1] = i /\\ PairFactAt(done, rel, q[1], q[2], w)}}"
+    , "  ELSE {p[1] : p \\in {q \\in Related(rel) : q[2] = i /\\ PairFactAt(done, rel, q[1], q[2], w)}}"
+    , "DerivedIn(st, done, i, f) == " <> caseOf (map derivedArm ensemble.derived) "FALSE"
+    , "Derived(i, f) == DerivedIn(state, performed, i, f)"
+    , ""
+    , "\\* Wakes: a derived fact that names an event wakes its instance when its"
+    , "\\* value changes (in the direction named), after the step's own work,"
+    , "\\* instances by id and facts in file order."
+    , "WakeKeys == " <> set (map (\(Tuple i f) -> "<<" <> instanceText i <> ", " <> quoted (unFact f) <> ">>") wakeKeys)
+    , "NewSeen(st, done) == [k \\in WakeKeys |-> DerivedIn(st, done, k[1], k[2])]"
+    , "Wakes(st, done) == " <> (if null wakeKeys then "<<>>" else joinWith " \\o " (map wakeSeq wakeKeys))
     , ""
     , "\\* Delivery facts: set from the pair joining receiver and sender, false otherwise."
-    , "DeliveryFact(i, d, f) == " <> caseOf deliveryArms "FALSE"
+    , "\\* An injected event carries its own, in d.set."
+    , "DeliveryFact(i, d, f) == IF f \\in DOMAIN d.set THEN d.set[f] ELSE " <> caseOf deliveryArms "FALSE"
     , ""
     , "Facts(i, d) == " <> caseOf (map factsArm roleSpecs) "<<>>"
     , "StepOf(i, d) == " <> caseOf (map (stepArm "Step") roleSpecs) "state[i]"
@@ -161,6 +173,7 @@ ensembleModule settings ensemble roleSpecs population =
     , "  /\\ issued = UNION {{<<i, c>> : c \\in Range(Entry(Role[i], Seat[i]))} : i \\in Instances}"
     , "  /\\ performed = {}"
     , "  /\\ scripted = 0"
+    , "  /\\ seen = NewSeen(Seat, {})"
     , ""
     , "\\* Step the delivery at the head of the queue."
     , "Deliver =="
@@ -172,11 +185,13 @@ ensembleModule settings ensemble roleSpecs population =
     , "         cmds == IF out = \"move\" THEN Exit(Role[i], state[i]) \\o Entry(Role[i], nxt) ELSE <<>>"
     , "         hold == Holds(i, out)"
     , "         rest == out = \"move\" /\\ pending[i] \\o cmds = <<>> /\\ held[i] # <<>>"
-    , "     IN /\\ state' = [state EXCEPT ![i] = nxt]"
+    , "         after == [state EXCEPT ![i] = nxt]"
+    , "     IN /\\ state' = after"
     , "        /\\ pending' = [pending EXCEPT ![i] = @ \\o cmds]"
     , "        /\\ issued' = issued \\cup {<<i, c>> : c \\in Range(cmds)}"
     , "        /\\ held' = IF hold THEN [held EXCEPT ![i] = Append(@, d)] ELSE IF rest THEN [held EXCEPT ![i] = <<>>] ELSE held"
-    , "        /\\ queue' = Tail(queue) \\o (IF rest THEN held[i] ELSE <<>>)"
+    , "        /\\ queue' = Tail(queue) \\o (IF rest THEN held[i] ELSE <<>>) \\o (IF out = \"move\" THEN Wakes(after, performed) ELSE <<>>)"
+    , "        /\\ seen' = IF out = \"move\" THEN NewSeen(after, performed) ELSE seen"
     , "        /\\ UNCHANGED <<performed, scripted>>"
     , ""
     , "\\* The host finishes instance i's next command: its answer, then its routes."
@@ -186,9 +201,11 @@ ensembleModule settings ensemble roleSpecs population =
     , "         ans == Answer(c)"
     , "         own == IF ans = \"\" THEN <<>> ELSE <<" <> delivery "i" "ans" "\"\"" "0" <> ">>"
     , "         rest == ans = \"\" /\\ Tail(pending[i]) = <<>> /\\ held[i] # <<>>"
+    , "         done == performed \\cup {<<i, c>>}"
     , "     IN /\\ pending' = [pending EXCEPT ![i] = Tail(@)]"
-    , "        /\\ performed' = performed \\cup {<<i, c>>}"
-    , "        /\\ queue' = queue \\o own \\o Routed(i, c, ans) \\o (IF rest THEN held[i] ELSE <<>>)"
+    , "        /\\ performed' = done"
+    , "        /\\ queue' = queue \\o own \\o Routed(i, c, ans) \\o (IF rest THEN held[i] ELSE <<>>) \\o Wakes(state, done)"
+    , "        /\\ seen' = NewSeen(state, done)"
     , "        /\\ held' = IF rest THEN [held EXCEPT ![i] = <<>>] ELSE held"
     , "        /\\ UNCHANGED <<state, issued, scripted>>"
     , ""
@@ -197,7 +214,7 @@ ensembleModule settings ensemble roleSpecs population =
     , "  /\\ scripted < Len(Script)"
     , "  /\\ queue' = Append(queue, Script[scripted + 1])"
     , "  /\\ scripted' = scripted + 1"
-    , "  /\\ UNCHANGED <<state, pending, held, issued, performed>>"
+    , "  /\\ UNCHANGED <<state, pending, held, issued, performed, seen>>"
     , ""
     , "Next == Deliver \\/ Inject \\/ \\E i \\in Instances : Perform(i)"
     , ""
@@ -282,10 +299,10 @@ ensembleModule settings ensemble roleSpecs population =
         Against -> "FALSE"
       reach = case d.whose of
         Nothing -> "Reach(i, " <> relationText d.path.relation <> ", " <> along <> ")"
-        Just (PairFactId w) -> "ReachWhere(i, " <> relationText d.path.relation <> ", " <> along <> ", " <> quoted w <> ")"
+        Just (PairFactId w) -> "ReachWhere(done, i, " <> relationText d.path.relation <> ", " <> along <> ", " <> quoted w <> ")"
       inSet = case d.states of
         Nothing -> "TRUE"
-        Just ss -> "state[j] \\in " <> set (map stateText ss)
+        Just ss -> "st[j] \\in " <> set (map stateText ss)
     in
       case d.quantifier of
         Every -> "(\\A j \\in " <> reach <> " : " <> inSet <> ")"
@@ -349,10 +366,38 @@ ensembleModule settings ensemble roleSpecs population =
     )
     instances
 
+  -- Every (instance, waking fact), instances by id, facts in file order.
+  wakeKeys = do
+    i <- instances
+    d <- filter (\d -> d.role == roleOfInstance i && maybe false (const true) d.wake) ensemble.derived
+    pure (Tuple i d.fact)
+
+  wakeSeq (Tuple i f) = case find (\d -> d.fact == f && d.role == roleOfInstance i) ensemble.derived >>= _.wake of
+    Nothing -> "<<>>"
+    Just w ->
+      let
+        key = "<<" <> instanceText i <> ", " <> quoted (unFact f) <> ">>"
+        now = "DerivedIn(st, done, " <> instanceText i <> ", " <> quoted (unFact f) <> ")"
+        direction = case w.when of
+          Nothing -> ""
+          Just b -> " /\\ " <> now <> " = " <> (if b then "TRUE" else "FALSE")
+      in
+        "(IF " <> now <> " # seen[" <> key <> "]" <> direction <> " THEN <<" <> delivery (instanceText i) (eventText w.event) "\"\"" "0" <> ">> ELSE <<>>)"
+
   routeSeq i (Tuple k r) =
     let
       receivers = sort (map (other r.path) (filter (starts r.path i) population.pairs))
-      deliveries = "<<" <> joinWith ", " (map (\to -> delivery (instanceText to) (eventText r.event) (instanceText i) (show (k + 1))) receivers) <> ">>"
+      one to = "<<" <> delivery (instanceText to) (eventText r.event) (instanceText i) (show (k + 1)) <> ">>"
+      guarded to = case r.whose of
+        Nothing -> one to
+        Just (PairFactId w) ->
+          let
+            pairOf = case r.path.direction of
+              Along -> instanceText i <> ", " <> instanceText to
+              Against -> instanceText to <> ", " <> instanceText i
+          in
+            "(IF PairFactAt(performed \\cup {<<" <> instanceText i <> ", c>>}, " <> relationText r.path.relation <> ", " <> pairOf <> ", " <> quoted w <> ") THEN " <> one to <> " ELSE <<>>)"
+      deliveries = if null receivers then "<<>>" else "(" <> joinWith " \\o " (map guarded receivers) <> ")"
     in
       case r.answered of
         Nothing -> deliveries
@@ -369,7 +414,10 @@ concat' :: forall a. Array (Array a) -> Array a
 concat' = Array.concat
 
 delivery :: String -> String -> String -> String -> String
-delivery to event sender route = "[to |-> " <> to <> ", event |-> " <> event <> ", sender |-> " <> sender <> ", route |-> " <> route <> "]"
+delivery to event sender route = deliveryWith to event sender route "<<>>"
+
+deliveryWith :: String -> String -> String -> String -> String -> String
+deliveryWith to event sender route facts = "[to |-> " <> to <> ", event |-> " <> event <> ", sender |-> " <> sender <> ", route |-> " <> route <> ", set |-> " <> facts <> "]"
 
 caseOf :: Array (Tuple String String) -> String -> String
 caseOf arms otherwise = case arms of

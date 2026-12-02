@@ -288,6 +288,20 @@ derived
   facts** on the receiver from the pair.
 - **Derived facts**: a truth fact computed as `every`, `some` or `none` of
   the related instances being in a set of states.
+- **`where` on a route** (format 2): `copy push answered pushed ->
+  source-changed along copy-of where touches` follows only the pairs whose
+  pair fact holds, read when the command is answered; the same meaning
+  `where` has on a derived fact.
+- **Wakes** (format 2): `derived package upstreams-in-flight some along
+  upstream-of where can-change in ... wakes upstreams-settled when false`
+  delivers the event to an instance when the fact's value there changes (in
+  the direction named). Checked after every step, instances by id, facts in
+  file order, with the step's cause; without it a derived fact changes
+  silently and an instance waiting on it waits for ever.
+- **Injected events may carry delivery facts**: `injectWith` in the
+  runtime, `"set": {"change-touches-it": true}` on a population's `script`
+  entry. Only delivery facts (those some route sets); `checkInjection` and
+  `checkScript` refuse anything else, which is a host fact.
 - **Holding**: refusal tags that mean "not now": the event is held and
   delivered again when the receiver comes to rest. That is how the format
   stayed unchanged: a machine says `refuse busy`, and the ensemble says that
@@ -298,7 +312,14 @@ instance with `Glassbox.Run.step` unmodified. Its order is fixed by a stated
 rule (role order then instance id; one FIFO queue; answers, then routes in
 file order, receivers by id), so the host's listing order decides nothing,
 and its trace cites, for every derived fact a guard read, the delivery that
-brought each instance into the membership that mattered. **The claim,
+brought each instance into the membership that mattered. `settleWatching`
+stops a run whose joint state repeats and names the lines, instances and
+commands of the cycle, where `settle` would burn its fuel; the CLI's
+`ensemble run` uses it.
+
+An ensemble that uses neither `where` on a route nor a wake is written as
+format 1, and every format 1 file reads as before; one that uses either is
+format 2, and a file that says 1 and uses them is read as the 2 it is. **The claim,
 extended:** given the same instances, pairs and input events, an ensemble
 reaches the same joint state and emits the same commands in the same order.
 

@@ -23,7 +23,7 @@ import Glassbox.Ensemble (Direction(..), Ensemble, InstanceId(..), Machines, Rel
 import Glassbox.Ensemble.Codec (Population, decodeEnsemble, encodeEnsemble, groundAt, parsePopulation)
 import Glassbox.Ensemble.Lint (checkGround, lintEnsemble, reportRoles)
 import Glassbox.Ensemble.Lower.TLA (lowerEnsembleTla)
-import Glassbox.Ensemble.Run (Cause(..), Joint, Line, inject, seat, settle, stateOf)
+import Glassbox.Ensemble.Run (Cause(..), Joint, Line, injectWith, seat, settle, stateOf)
 import Glassbox.Ensemble.Text (parseText, printText)
 import Glassbox.Host (agrees)
 import Glassbox.Lint (rejections, warnings)
@@ -81,7 +81,7 @@ runPopulation b population =
         Left _ -> Left "did not come to rest"
         Right r -> Right r
   in
-    map _.joint (foldl go (Right { joint: start, host: [] }) ([ identity ] <> map (\s -> inject s.instance s.event) population.script))
+    map _.joint (foldl go (Right { joint: start, host: [] }) ([ identity ] <> map (\s -> injectWith s.instance s.event s.set) population.script))
 
 -- | The same population with the script cut after `n` events.
 upTo :: Int -> Population -> Population
@@ -170,7 +170,7 @@ ensembleUnits = do
       -- The lints, one hole at a time.
       let
         holed = b.ensemble
-          { routes = b.ensemble.routes <> [ { role: RoleId "heating", command: CommandId "no-such", answered: Nothing, event: EventId "demand", path: { direction: Along, relation: RelationId "fired-by" }, set: [] } ] }
+          { routes = b.ensemble.routes <> [ { role: RoleId "heating", command: CommandId "no-such", answered: Nothing, event: EventId "demand", path: { direction: Along, relation: RelationId "fired-by" }, whose: Nothing, set: [] } ] }
       n <- check "a route naming a command its machine does not declare is rejected"
         (any (\fd -> fd.lint == "routes" && contains (Pattern "names a command its machine does not declare") fd.message) (rejections (lintEnsemble holed b.specs)))
       let
@@ -190,11 +190,11 @@ ensembleUnits = do
       let
         lockedThenCalled = b.population
           { script =
-              [ { instance: InstanceId "radiators", event: EventId "calls" }
-              , { instance: InstanceId "boiler", event: EventId "flame-failure" }
-              , { instance: InstanceId "radiators", event: EventId "reset" }
-              , { instance: InstanceId "radiators", event: EventId "mode" }
-              , { instance: InstanceId "boiler", event: EventId "reset" }
+              [ { instance: InstanceId "radiators", event: EventId "calls", set: [] }
+              , { instance: InstanceId "boiler", event: EventId "flame-failure", set: [] }
+              , { instance: InstanceId "radiators", event: EventId "reset", set: [] }
+              , { instance: InstanceId "radiators", event: EventId "mode", set: [] }
+              , { instance: InstanceId "boiler", event: EventId "reset", set: [] }
               ]
           }
         holding = b { ensemble = b.ensemble { holding = [ { role: RoleId "burner", refusal: RefusalId "locked-out" } ] } }

@@ -38,6 +38,23 @@
 -- | push is cited by that push, not by a later fast-forward that moved it
 -- | from one state in the set to another, because the later move changed
 -- | nothing the fact could see.
+-- |
+-- | ### Wakes (format 2)
+-- |
+-- | A derived fact may name an event that **wakes** its instance when the
+-- | fact's value changes. After every step (a delivery stepped, or an answer
+-- | taken), each derived fact that names a wake is evaluated at every instance
+-- | of its role, and where its value differs from the one that instance last
+-- | saw (in the direction named, if one is), the wake event is queued for that
+-- | instance, after the step's own work, instances by id and facts in file
+-- | order. The wake's cause is the step's cause, so the trace still says why.
+-- |
+-- | ### Cost
+-- |
+-- | The ground is indexed once per `advance` and per `answer` (instances by
+-- | id, pairs by relation and end), so a delivery costs the degree of the
+-- | instances it touches, not the size of the ground. `settleWatching` also
+-- | stops a run whose joint state repeats, and says which lines repeat.
 module Glassbox.Ensemble.Run
   ( Cause(..)
   , Sender
@@ -51,14 +68,17 @@ module Glassbox.Ensemble.Run
   , Progress(..)
   , seat
   , inject
+  , injectWith
   , advance
   , answer
   , settle
   , Settled
+  , Ending(..)
+  , Cycle
+  , settleWatching
   , stateOf
   , statesOf
   , worldOf
-  , readsOf
   , causeText
   ) where
 
@@ -66,11 +86,15 @@ import Prelude
 
 import Data.Array (catMaybes, concatMap, elem, filter, find, foldl, index, length, nub, null, reverse, snoc, sort, sortBy, takeWhile, uncons)
 import Data.Array as Array
+import Data.Char (toCharCode)
 import Data.Either (Either(..))
 import Data.Foldable (foldMap)
+import Data.Int.Bits (xor)
 import Data.Map (Map)
 import Data.Map as Map
 import Data.Maybe (Maybe(..), fromMaybe, maybe)
+import Data.String (joinWith)
+import Data.String.CodeUnits (toCharArray)
 import Data.Tuple (Tuple(..))
 import Glassbox.Ensemble
   ( Derived
@@ -78,9 +102,10 @@ import Glassbox.Ensemble
   , Ensemble
   , Ground
   , Instance
-  , InstanceId
+  , InstanceId(..)
   , Machines
   , Pair
+  , PairFactId
   , Path
   , Quantifier(..)
   , Route
@@ -89,7 +114,7 @@ import Glassbox.Ensemble
   , holdsOn
   )
 import Glassbox.Run (World, evalGuard, setConfig, setFact, step, worldFrom)
-import Glassbox.Spec (CommandId, EventId, Expr(..), FactId, Guard(..), Outcome(..), StateId, Value(..), entryOf, ruleFor)
+import Glassbox.Spec (CommandId(..), EventId(..), Expr(..), FactId(..), Guard(..), Outcome(..), StateId(..), Value(..), entryOf, ruleFor)
 
 -- | Why something happened: the instance was seated, a numbered command of
 -- | the trace led to it, or the host put an event in from outside.
@@ -110,11 +135,15 @@ type Sender =
   , route :: Int
   }
 
+-- | An event for an instance. `facts` are delivery facts set from outside,
+-- | for an injected event (`injectWith`); a routed event's come from its
+-- | route and pair.
 type Delivery =
   { instance :: InstanceId
   , event :: EventId
   , cause :: Cause
   , sender :: Maybe Sender
+  , facts :: Array (Tuple FactId Boolean)
   }
 
 -- | One derived fact a guard read: its value; `over`, every instance it
@@ -161,6 +190,10 @@ type Entry =
   , cause :: Cause
   }
 
+-- | `current` and `stateHash` restate the last entry of each history, kept
+-- | so that a state can be read, and a joint state compared, without walking
+-- | a history. `seen` is the value of each waking derived fact each instance
+-- | last saw.
 type Joint =
   { history :: Map InstanceId (Array Entry)
   , queue :: Array Item
@@ -168,12 +201,51 @@ type Joint =
   , outstanding :: Map InstanceId Int
   , trace :: Array Line
   , notes :: Array Note
+  , current :: Map InstanceId StateId
+  , stateHash :: Int
+  , seen :: Map (Tuple InstanceId FactId) Boolean
   }
 
 -- | Where `advance` stopped: everything at rest, or a command the host owes.
 data Progress
   = AtRest Joint
   | Owes Line Joint
+
+-- =============================================================================
+-- The ground, indexed
+-- =============================================================================
+
+-- | The ground as the runtime reads it. Measured on 2026-12-02 (see
+-- | `glassbox-composition.md`, "Second round"): indexing it into maps at every
+-- | `advance` and `answer` cost far more than the scans it saved, because a
+-- | host hands over a new ground at every step, so the ground is scanned.
+type Index = { ground :: Ground }
+
+indexGround :: Ground -> Index
+indexGround ground = { ground }
+
+lookupInstance :: Index -> InstanceId -> Maybe Instance
+lookupInstance ix i = find (\inst -> inst.id == i) ix.ground.instances
+
+-- | The pairs a path follows from one instance, each with the instance it
+-- | reaches, by that instance's id.
+reachedPairs :: Index -> Path -> InstanceId -> Array (Tuple InstanceId Pair)
+reachedPairs ix path from = sortBy (comparing (\(Tuple i _) -> i)) case path.direction of
+  Along -> map (\p -> Tuple p.to p) (filter (\p -> p.from == from && p.relation == path.relation) ix.ground.pairs)
+  Against -> map (\p -> Tuple p.from p) (filter (\p -> p.to == from && p.relation == path.relation) ix.ground.pairs)
+
+-- | The instances a path reaches, keeping only the pairs whose pair fact
+-- | holds when one is named.
+reachedWhere :: Index -> Path -> Maybe PairFactId -> InstanceId -> Array InstanceId
+reachedWhere ix path whose from = nub (map (\(Tuple i _) -> i) (filter (holdsFor whose) (reachedPairs ix path from)))
+
+holdsFor :: Maybe PairFactId -> Tuple InstanceId Pair -> Boolean
+holdsFor whose (Tuple _ p) = case whose of
+  Nothing -> true
+  Just pf -> pairFact pf p
+
+pairFact :: PairFactId -> Pair -> Boolean
+pairFact pf p = maybe false (\(Tuple _ v) -> v) (find (\(Tuple k _) -> k == pf) p.facts)
 
 -- =============================================================================
 -- Seating
@@ -183,16 +255,31 @@ data Progress
 -- | machine's initial state) and owe its entry commands. Instances are taken
 -- | in role order, then by id.
 seat :: Ensemble -> Machines -> Ground -> Array (Tuple InstanceId StateId) -> Joint
-seat ensemble machines ground seats = foldl seatOne empty (ordered ensemble ground.instances)
+seat ensemble machines ground seats = noteWakes ensemble ix (foldl seatOne empty (ordered ensemble ground.instances))
   where
-  empty = { history: Map.empty, queue: [], held: Map.empty, outstanding: Map.empty, trace: [], notes: [] }
+  ix = indexGround ground
+  empty =
+    { history: Map.empty
+    , queue: []
+    , held: Map.empty
+    , outstanding: Map.empty
+    , trace: []
+    , notes: []
+    , current: Map.empty
+    , stateHash: 0
+    , seen: Map.empty
+    }
   seats' = Map.fromFoldable seats
   seatOne joint inst = case Map.lookup inst.role machines of
     Nothing -> joint
     Just spec ->
       let
         state = fromMaybe spec.initial (Map.lookup inst.id seats')
-        joint' = joint { history = Map.insert inst.id [ { state, cause: Seated } ] joint.history }
+        joint' = joint
+          { history = Map.insert inst.id [ { state, cause: Seated } ] joint.history
+          , current = Map.insert inst.id state joint.current
+          , stateHash = joint.stateHash `xor` stateKey inst.id state
+          }
       in
         owe inst.id Seated Nothing [] (entryOf spec state) joint'
 
@@ -205,8 +292,15 @@ ordered ensemble = sortBy (comparing key)
 -- | Put an event on the end of the queue from outside: a person pressed
 -- | something, a sensor reported.
 inject :: InstanceId -> EventId -> Joint -> Joint
-inject who event joint =
-  joint { queue = snoc joint.queue (Deliver { instance: who, event, cause: Injected, sender: Nothing }) }
+inject who event = injectWith who event []
+
+-- | The same, with delivery facts set for this one delivery, as a route
+-- | would set them (`set change-touches-it from touches`). The facts should be
+-- | delivery facts of the receiver's role; `Glassbox.Ensemble.Lint.checkInjection`
+-- | says when they are not.
+injectWith :: InstanceId -> EventId -> Array (Tuple FactId Boolean) -> Joint -> Joint
+injectWith who event facts joint =
+  joint { queue = snoc joint.queue (Deliver { instance: who, event, cause: Injected, sender: Nothing, facts }) }
 
 -- | Number the commands, append them to the trace, and queue them.
 owe :: InstanceId -> Cause -> Maybe { event :: EventId, sender :: Maybe InstanceId } -> Array Reading -> Array CommandId -> Joint -> Joint
@@ -233,22 +327,23 @@ owe who cause via reads commands joint = foldl one joint commands
 advance :: Ensemble -> Machines -> Ground -> Joint -> Progress
 advance ensemble machines ground = go
   where
+  ix = indexGround ground
   go joint = case uncons joint.queue of
     Nothing -> AtRest joint
     Just { head: Perform n, tail } -> case index joint.trace (n - 1) of
       Just line -> Owes line (joint { queue = tail })
       Nothing -> go (joint { queue = tail })
-    Just { head: Deliver d, tail } -> go (deliver ensemble machines ground d (joint { queue = tail }))
+    Just { head: Deliver d, tail } -> go (deliver ensemble machines ix d (joint { queue = tail }))
 
-deliver :: Ensemble -> Machines -> Ground -> Delivery -> Joint -> Joint
-deliver ensemble machines ground d joint = case lookupInstance ground d.instance, currentState joint d.instance of
+deliver :: Ensemble -> Machines -> Index -> Delivery -> Joint -> Joint
+deliver ensemble machines ix d joint = case lookupInstance ix d.instance, Map.lookup d.instance joint.current of
   Just inst, Just here -> case Map.lookup inst.role machines of
     Nothing -> joint
     Just spec ->
       let
-        world = worldFor ensemble machines ground joint inst (Just d)
+        world = worldFor ensemble machines ix joint inst (Just d)
         Tuple next record = step spec world here d.event
-        reads = readsOf ensemble machines ground joint inst world here d.event
+        reads = readsOf ensemble machines ix joint inst world here d.event
         holding = case record.outcome of
           Refuse tag -> holdsOn ensemble inst.role tag
           _ -> false
@@ -271,10 +366,14 @@ deliver ensemble machines ground d joint = case lookupInstance ground d.instance
           Stay -> noted
           Move _ ->
             let
-              moved = noted { history = Map.alter (Just <<< (_ `snoc` { state: next, cause: d.cause }) <<< fromMaybe []) d.instance noted.history }
+              moved = noted
+                { history = Map.alter (Just <<< (_ `snoc` { state: next, cause: d.cause }) <<< fromMaybe []) d.instance noted.history
+                , current = Map.insert d.instance next noted.current
+                , stateHash = noted.stateHash `xor` stateKey d.instance here `xor` stateKey d.instance next
+                }
               owed = owe d.instance d.cause via reads record.commands moved
             in
-              comeToRest d.instance owed
+              wakeUp ensemble ix d.cause (comeToRest d.instance owed)
   _, _ -> joint
 
 -- | The host's answer to command `n`: queue the answer to the instance that
@@ -283,26 +382,28 @@ deliver ensemble machines ground d joint = case lookupInstance ground d.instance
 answer :: Ensemble -> Machines -> Ground -> Int -> Maybe EventId -> Joint -> Joint
 answer ensemble _machines ground n reply joint = case index joint.trace (n - 1) of
   Nothing -> joint
-  Just line -> case lookupInstance ground line.instance of
+  Just line -> case lookupInstance ix line.instance of
     Nothing -> joint
     Just inst ->
       let
         settled = joint { outstanding = Map.alter (map (\k -> max 0 (k - 1))) line.instance joint.outstanding }
         own = case reply of
-          Just event -> [ Deliver { instance: line.instance, event, cause: After n, sender: Nothing } ]
+          Just event -> [ Deliver { instance: line.instance, event, cause: After n, sender: Nothing, facts: [] } ]
           Nothing -> []
         routed = concatMap (routeOut inst line) (Array.mapWithIndex Tuple ensemble.routes)
         queued = settled { queue = settled.queue <> own <> routed }
-      in
-        case reply of
+        rested = case reply of
           Nothing -> comeToRest line.instance queued
           Just _ -> queued
+      in
+        wakeUp ensemble ix (After n) rested
   where
+  ix = indexGround ground
   routeOut inst line (Tuple i route) =
     if route.role == inst.role && route.command == line.command && answeredBy route then
       map
-        (\receiver -> Deliver { instance: receiver, event: route.event, cause: After n, sender: Just { instance: inst.id, route: i } })
-        (reached ground route.path inst.id)
+        (\receiver -> Deliver { instance: receiver, event: route.event, cause: After n, sender: Just { instance: inst.id, route: i }, facts: [] })
+        (sort (reachedWhere ix route.path route.whose inst.id))
     else []
 
   answeredBy :: Route -> Boolean
@@ -322,6 +423,42 @@ comeToRest who joint =
         }
     _ -> joint
   else joint
+
+-- | The wakes: every waking derived fact, at every instance of its role, by
+-- | id; where its value changed (in the direction named), queue its event.
+-- | Nothing at all for an ensemble with no wakes.
+wakeUp :: Ensemble -> Index -> Cause -> Joint -> Joint
+wakeUp ensemble ix cause joint =
+  if null waking then joint else foldl visit joint (sortBy (comparing _.id) ix.ground.instances)
+  where
+  waking = filter (\d -> maybe false (const true) d.wake) ensemble.derived
+  visit j inst = foldl (check inst) j (filter (\d -> d.role == inst.role) waking)
+  check inst j d = case d.wake of
+    Nothing -> j
+    Just w ->
+      let
+        key = Tuple inst.id d.fact
+        now = (evaluate ix j inst.id d).value
+        before = Map.lookup key j.seen
+        recorded = j { seen = Map.insert key now j.seen }
+        fires = before /= Nothing && before /= Just now && maybe true (_ == now) w.when
+      in
+        if fires then recorded { queue = snoc recorded.queue (Deliver { instance: inst.id, event: w.event, cause, sender: Nothing, facts: [] }) }
+        else recorded
+
+-- | Record every waking fact's value at seating, so that a wake fires on a
+-- | change and not on the first look.
+noteWakes :: Ensemble -> Index -> Joint -> Joint
+noteWakes ensemble ix joint = foldl note joint do
+  inst <- sortBy (comparing _.id) ix.ground.instances
+  d <- filter (\d -> d.role == inst.role && maybe false (const true) d.wake) ensemble.derived
+  pure (Tuple inst d)
+  where
+  note j (Tuple inst d) = j { seen = Map.insert (Tuple inst.id d.fact) (evaluate ix j inst.id d).value j.seen }
+
+-- =============================================================================
+-- Settling
+-- =============================================================================
 
 -- | What a host that is a pure function can do: run to rest, performing every
 -- | command with `perform`, which may change the host's own value `h` (and
@@ -352,93 +489,190 @@ settle ensemble machines groundOf perform = go
           let Tuple host' reply = perform host line
           in go (fuel - 1) host' (answer ensemble machines (groundOf host') line.number reply owing)
 
+-- | How a watched run ended.
+data Ending h
+  = Rested (Settled h)
+  | OutOfFuel (Settled h)
+  | Cycled (Settled h) Cycle
+
+-- | Lines `first` to `last` of the trace repeat for ever: before `first`
+-- | and again after `last`, the joint state was the same.
+type Cycle =
+  { first :: Int
+  , last :: Int
+  , instances :: Array InstanceId
+  , commands :: Array CommandId
+  }
+
+-- | `settle`, watching for a joint state that repeats.
+-- |
+-- | Each time a command is owed, the joint state is compared with every
+-- | earlier one: the instances' states, what each waking fact last saw, the
+-- | queue, what is held and outstanding (all without the causes, which only
+-- | ever grow), the command owed, and a fingerprint of the ground. If it was
+-- | seen before, the lines since then will be issued again, and again: the run
+-- | stops with `Cycled`. The states are compared exactly; the ground by its
+-- | fingerprint. A repeat is a cycle only for a host whose answers depend on
+-- | nothing but the ground it reports, which a dry host's do; a host with
+-- | memory the ground does not show (retry three times, then give up) is told
+-- | of a cycle it would have left.
+settleWatching
+  :: forall h
+   . Ensemble
+  -> Machines
+  -> (h -> Ground)
+  -> (h -> Line -> Tuple h (Maybe EventId))
+  -> Int
+  -> h
+  -> Joint
+  -> Ending h
+settleWatching ensemble machines groundOf perform = go Map.empty
+  where
+  go seen fuel host joint =
+    let ground = groundOf host
+    in case advance ensemble machines ground joint of
+      AtRest rested -> Rested { joint: rested, host }
+      Owes line owing ->
+        let
+          key = keyOf ground line owing
+          earlier = fromMaybe [] (Map.lookup key seen)
+          same = find (\e -> e.current == owing.current && e.wakes == owing.seen) earlier
+        in
+          case same of
+            Just e ->
+              let
+                lines = Array.slice (e.line - 1) (line.number - 1) owing.trace
+              in
+                Cycled { joint: owing, host }
+                  { first: e.line
+                  , last: line.number - 1
+                  , instances: sort (nub (map _.instance lines))
+                  , commands: nub (map _.command lines)
+                  }
+            Nothing
+              | fuel <= 0 -> OutOfFuel { joint: owing, host }
+              | otherwise ->
+                  let
+                    seen' = Map.insert key (snoc earlier { line: line.number, current: owing.current, wakes: owing.seen }) seen
+                    Tuple host' reply = perform host line
+                  in
+                    go seen' (fuel - 1) host' (answer ensemble machines (groundOf host') line.number reply owing)
+
+  keyOf ground line j = joinWith "|"
+    [ show j.stateHash
+    , show (seenHash j.seen)
+    , show (groundHash ground)
+    , unInstance line.instance <> " " <> unCommand line.command
+    , joinWith ";" (map (itemKey j) j.queue)
+    , joinWith ";" (map (\(Tuple i ds) -> unInstance i <> ":" <> joinWith "," (map deliveryKey ds)) (Map.toUnfoldable j.held :: Array (Tuple InstanceId (Array Delivery))))
+    , joinWith ";" (map (\(Tuple i k) -> unInstance i <> ":" <> show k) (filter (\(Tuple _ k) -> k /= 0) (Map.toUnfoldable j.outstanding)))
+    ]
+
+  itemKey j = case _ of
+    Perform n -> maybe "?" (\l -> "p " <> unInstance l.instance <> " " <> unCommand l.command) (index j.trace (n - 1))
+    Deliver d -> "d " <> deliveryKey d
+
+  deliveryKey d = unInstance d.instance <> " " <> unEvent d.event
+    <> maybe "" (\s -> " " <> unInstance s.instance <> " " <> show s.route) d.sender
+    <> joinWith "" (map (\(Tuple (FactId f) v) -> " " <> f <> "=" <> show v) d.facts)
+
+-- =============================================================================
+-- Fingerprints
+-- =============================================================================
+
+-- | A hash of one instance in one state. The joint's `stateHash` is the xor
+-- | of these over every instance, kept as states change.
+stateKey :: InstanceId -> StateId -> Int
+stateKey (InstanceId i) (StateId s) = hashString (i <> "\x0000" <> s)
+
+seenHash :: Map (Tuple InstanceId FactId) Boolean -> Int
+seenHash = foldl (\h b -> h * 31 + (if b then 1 else 2)) 7 <<< Array.fromFoldable <<< Map.values
+
+-- | The ground's facts, in the host's order: pair facts and instance facts.
+groundHash :: Ground -> Int
+groundHash ground = foldl pairHash (foldl instanceHash 17 ground.instances) ground.pairs
+  where
+  pairHash h p = foldl (\h' (Tuple _ v) -> h' * 31 + (if v then 1 else 2)) (h * 31 + 3) p.facts
+  instanceHash h i = foldl (\h' (Tuple _ v) -> h' * 31 + valueHash v) (h * 31 + 5) i.facts
+  valueHash = case _ of
+    VBoolean b -> if b then 1 else 2
+    VNumber n -> hashString (show n)
+    VString s -> hashString s
+
+hashString :: String -> Int
+hashString = foldl (\h c -> (h * 31 + toCharCode c) `xor` 0) 5381 <<< toCharArray
+
+unInstance :: InstanceId -> String
+unInstance (InstanceId i) = i
+
+unCommand :: CommandId -> String
+unCommand (CommandId c) = c
+
+unEvent :: EventId -> String
+unEvent (EventId e) = e
+
 -- =============================================================================
 -- Worlds
 -- =============================================================================
 
 stateOf :: Joint -> InstanceId -> Maybe StateId
-stateOf = currentState
-
-currentState :: Joint -> InstanceId -> Maybe StateId
-currentState joint who = map _.state (Map.lookup who joint.history >>= Array.last)
+stateOf joint who = Map.lookup who joint.current
 
 -- | Every instance's current state, by id.
 statesOf :: Joint -> Array (Tuple InstanceId StateId)
-statesOf joint = Map.toUnfoldable (Map.mapMaybe (map _.state <<< Array.last) joint.history)
+statesOf joint = Map.toUnfoldable joint.current
 
 -- | The world an instance's guard reads, outside any delivery: what a host
 -- | asks before it offers a person a button (a preflight).
 worldOf :: Ensemble -> Machines -> Ground -> Joint -> InstanceId -> Maybe World
 worldOf ensemble machines ground joint who = do
-  inst <- lookupInstance ground who
-  pure (worldFor ensemble machines ground joint inst Nothing)
+  let ix = indexGround ground
+  inst <- lookupInstance ix who
+  pure (worldFor ensemble machines ix joint inst Nothing)
 
-worldFor :: Ensemble -> Machines -> Ground -> Joint -> Instance -> Maybe Delivery -> World
-worldFor ensemble machines ground joint inst delivery = case Map.lookup inst.role machines of
+worldFor :: Ensemble -> Machines -> Index -> Joint -> Instance -> Maybe Delivery -> World
+worldFor ensemble machines ix joint inst delivery = case Map.lookup inst.role machines of
   Nothing -> { config: Map.empty, facts: Map.empty }
   Just spec ->
     let
       configured = foldl (\w (Tuple k v) -> setConfig k v w) (worldFrom spec) inst.config
       hosted = foldl (\w (Tuple k v) -> setFact k v w) configured inst.facts
-      derived = foldl (\w d -> setFact d.fact (VBoolean (evaluate ground joint inst.id d).value) w) hosted (derivedFor ensemble inst.role)
+      derived = foldl (\w d -> setFact d.fact (VBoolean (evaluate ix joint inst.id d).value) w) hosted (derivedFor ensemble inst.role)
       cleared = foldl (\w f -> setFact f (VBoolean false) w) derived (deliveryFacts ensemble inst.role)
+      routed = foldl (\w (Tuple f v) -> setFact f (VBoolean v) w) cleared (deliverySettings ensemble ix inst.id delivery)
     in
-      foldl (\w (Tuple f v) -> setFact f (VBoolean v) w) cleared (deliverySettings ensemble ground inst.id delivery)
+      foldl (\w (Tuple f v) -> setFact f (VBoolean v) w) routed (maybe [] _.facts delivery)
 
 -- | The facts this delivery sets on its receiver, from the pair joining
 -- | receiver and sender.
-deliverySettings :: Ensemble -> Ground -> InstanceId -> Maybe Delivery -> Array (Tuple FactId Boolean)
-deliverySettings ensemble ground receiver = case _ of
+deliverySettings :: Ensemble -> Index -> InstanceId -> Maybe Delivery -> Array (Tuple FactId Boolean)
+deliverySettings ensemble ix receiver = case _ of
   Just { sender: Just s } -> case index ensemble.routes s.route of
     Just route ->
       let
-        pair = find (joins route.path) ground.pairs
-        joins path p = p.relation == path.relation && case path.direction of
-          Along -> p.from == s.instance && p.to == receiver
-          Against -> p.from == receiver && p.to == s.instance
+        pair = map (\(Tuple _ p) -> p) (find (\(Tuple other _) -> other == s.instance) (reachedPairs ix (flipped route.path) receiver))
       in
         map (\setting -> Tuple setting.fact (maybe false (pairFact setting.pair) pair)) route.set
     Nothing -> []
   _ -> []
   where
-  pairFact pf p = maybe false (\(Tuple _ v) -> v) (find (\(Tuple k _) -> k == pf) p.facts)
-
--- | The instances a path reaches from one instance, by id.
-reached :: Ground -> Path -> InstanceId -> Array InstanceId
-reached ground path from = sort (nub (map other (filter starts ground.pairs)))
-  where
-  starts p = p.relation == path.relation && case path.direction of
-    Along -> p.from == from
-    Against -> p.to == from
-  other p = case path.direction of
-    Along -> p.to
-    Against -> p.from
-
--- | The pairs a path follows from one instance, with the instance each
--- | reaches.
-reachedPairs :: Ground -> Path -> InstanceId -> Array (Tuple InstanceId Pair)
-reachedPairs ground path from = sortBy (comparing (\(Tuple i _) -> i)) (map withOther (filter starts ground.pairs))
-  where
-  starts p = p.relation == path.relation && case path.direction of
-    Along -> p.from == from
-    Against -> p.to == from
-  withOther p = Tuple (case path.direction of
-    Along -> p.to
-    Against -> p.from) p
+  -- From the receiver back to the sender: the route's path, reversed.
+  flipped path = path
+    { direction = case path.direction of
+        Along -> Against
+        Against -> Along
+    }
 
 -- | A derived fact's value at an instance, and what it was computed from.
-evaluate :: Ground -> Joint -> InstanceId -> Derived -> Reading
-evaluate ground joint self d =
+evaluate :: Index -> Joint -> InstanceId -> Derived -> Reading
+evaluate ix joint self d =
   { fact: d.fact, value, over: candidates, from: if null wanted then [] else map cite cited }
   where
-  candidates = map (\(Tuple i _) -> i) (filter chosen (reachedPairs ground d.path self))
-  chosen (Tuple _ p) = case d.whose of
-    Nothing -> true
-    Just pf -> maybe false (\(Tuple _ v) -> v) (find (\(Tuple k _) -> k == pf) p.facts)
+  candidates = map (\(Tuple i _) -> i) (filter (holdsFor d.whose) (reachedPairs ix d.path self))
   wanted = fromMaybe [] d.states
   member i = case d.states of
     Nothing -> true
-    Just ss -> maybe false (_ `elem` ss) (currentState joint i)
+    Just ss -> maybe false (_ `elem` ss) (Map.lookup i joint.current)
   inSet = filter member candidates
   outSet = filter (not <<< member) candidates
   value = case d.quantifier of
@@ -462,26 +696,28 @@ evaluate ground joint self d =
 -- | of states: the earliest entry of the run of entries, ending now, that are
 -- | all in the set or all out of it.
 enteredMembership :: Joint -> InstanceId -> (StateId -> Boolean) -> Cause
-enteredMembership joint i inStates = case Map.lookup i joint.history >>= Array.last of
+enteredMembership joint i inStates = case Map.lookup i joint.history of
   Nothing -> Seated
-  Just now ->
-    let
-      membership = inStates now.state
-      run = takeWhile (\e -> inStates e.state == membership) (reverse (fromMaybe [] (Map.lookup i joint.history)))
-    in
-      maybe Seated _.cause (Array.last run)
+  Just entries -> case Array.last entries of
+    Nothing -> Seated
+    Just now ->
+      let
+        membership = inStates now.state
+        run = takeWhile (\e -> inStates e.state == membership) (reverse entries)
+      in
+        maybe Seated _.cause (Array.last run)
 
 -- | What the guards evaluated for this (state, event) read of the derived
 -- | facts: every case tried, up to and including the one that matched.
-readsOf :: Ensemble -> Machines -> Ground -> Joint -> Instance -> World -> StateId -> EventId -> Array Reading
-readsOf ensemble machines ground joint inst world here event = case Map.lookup inst.role machines >>= \spec -> ruleFor spec here event of
+readsOf :: Ensemble -> Machines -> Index -> Joint -> Instance -> World -> StateId -> EventId -> Array Reading
+readsOf ensemble machines ix joint inst world here event = case Map.lookup inst.role machines >>= \spec -> ruleFor spec here event of
   Nothing -> []
   Just rule ->
     let
       tried = takeThrough (\c -> maybe true (evalGuard world) c.when) rule.cases
       read = nub (foldMap (\c -> maybe [] factsOfGuard c.when) tried)
     in
-      catMaybes (map (\f -> map (evaluate ground joint inst.id) (find (\d -> d.fact == f) (derivedFor ensemble inst.role))) read)
+      catMaybes (map (\f -> map (evaluate ix joint inst.id) (find (\d -> d.fact == f) (derivedFor ensemble inst.role))) read)
   where
   takeThrough p xs = case Array.findIndex p xs of
     Just i -> Array.take (i + 1) xs
@@ -499,6 +735,3 @@ factsOfExpr :: Expr -> Array FactId
 factsOfExpr = case _ of
   FactOf f -> [ f ]
   _ -> []
-
-lookupInstance :: Ground -> InstanceId -> Maybe Instance
-lookupInstance ground i = find (\inst -> inst.id == i) ground.instances

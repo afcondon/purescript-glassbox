@@ -46,6 +46,7 @@ import Test.Unit.Conformance (conformanceUnits)
 import Test.Unit.Drive (driveUnits)
 import Test.Unit.Edges (edgeUnits)
 import Test.Unit.Ensemble (ensembleUnits)
+import Test.Unit.EnsembleRound2 (round2Units)
 import Test.Unit.DSL (dslUnits, roundTripsMachine)
 import Test.Unit.Export (exportUnits)
 import Test.Unit.Host (hostUnits)
@@ -485,6 +486,7 @@ main = do
     , kindsUnits
     , hostUnits
     , ensembleUnits
+    , round2Units
     , properties
     ]
   let results = join groups

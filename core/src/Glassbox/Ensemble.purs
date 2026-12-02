@@ -39,10 +39,13 @@ module Glassbox.Ensemble
   , Path
   , Setting
   , Route
+  , Wake
   , Derived
   , Holding
   , Ensemble
   , ensembleVersion
+  , requiredEnsembleVersion
+  , ensembleVersionFor
   , Instance
   , Pair
   , Ground
@@ -63,15 +66,31 @@ import Data.Array (any, filter, find, nub)
 import Data.Either (Either(..))
 import Data.Map (Map)
 import Data.Map as Map
-import Data.Maybe (Maybe(..))
+import Data.Maybe (Maybe(..), isJust)
 import Data.Traversable (traverse)
 import Data.Tuple (Tuple(..))
 import Glassbox.Spec (CommandId, ConfigId, EventId, FactId, RefusalId, Spec, StateId, Value)
 
 -- | The newest ensemble format this module reads. Separate from the machine
 -- | format's version: neither file versions the other.
+-- |
+-- | Version 2 (2026-12-02, the portfolio's second round) added a `where` on a
+-- | route and a `wakes` on a derived fact. A version 1 reader would ignore
+-- | either and run a different ensemble without a word, which is exactly
+-- | what a version exists to prevent; so a file using one is version 2, and
+-- | a file using neither is still written as version 1.
 ensembleVersion :: Int
-ensembleVersion = 1
+ensembleVersion = 2
+
+-- | The oldest version that can express this ensemble.
+requiredEnsembleVersion :: Ensemble -> Int
+requiredEnsembleVersion e =
+  if any (isJust <<< _.whose) e.routes || any (isJust <<< _.wake) e.derived then 2 else 1
+
+-- | The version to stamp: never below what the file claimed, never below
+-- | what it uses (the machine format's rule, `Glassbox.Spec.versionFor`).
+ensembleVersionFor :: Ensemble -> Int
+ensembleVersionFor e = max e.version (requiredEnsembleVersion e)
 
 newtype RoleId = RoleId String
 
@@ -164,14 +183,26 @@ type Setting =
 
 -- | A command performed by an instance of `role` becomes `event` on every
 -- | instance `path` reaches from it. With `answered`, only when the host's
--- | answer to the command is that event.
+-- | answer to the command is that event. With `whose` (written `where`), only
+-- | along the pairs whose pair fact holds, read when the command is answered:
+-- | the same meaning `where` has on a derived fact (version 2).
 type Route =
   { role :: RoleId
   , command :: CommandId
   , answered :: Maybe EventId
   , event :: EventId
   , path :: Path
+  , whose :: Maybe PairFactId
   , set :: Array Setting
+  }
+
+-- | `wakes <event> [when true|false]` on a derived fact (version 2): when the
+-- | fact's value at an instance changes (in the direction given, or either),
+-- | the event is delivered to that instance. A derived fact otherwise changes
+-- | silently, and an instance waiting on it would wait for ever.
+type Wake =
+  { event :: EventId
+  , when :: Maybe Boolean
   }
 
 -- | A truth fact of `role`, computed: whether every / some / none of the
@@ -184,6 +215,7 @@ type Derived =
   , path :: Path
   , whose :: Maybe PairFactId
   , states :: Maybe (Array StateId)
+  , wake :: Maybe Wake
   }
 
 -- | A refusal tag of `role`'s machine that, on a routed event, means "not

@@ -49,6 +49,7 @@ import Data.Maybe (Maybe(..), fromMaybe, maybe)
 import Data.String (Pattern(..), joinWith, split, stripPrefix, stripSuffix, trim)
 import Data.String.CodeUnits (fromCharArray, toCharArray)
 import Data.Traversable (traverse)
+import Data.Tuple (Tuple(..))
 import Glassbox.Ensemble
   ( Derived
   , Direction(..)
@@ -61,6 +62,8 @@ import Glassbox.Ensemble
   , RoleId(..)
   , Route
   , directionName
+  , ensembleVersion
+  , ensembleVersionFor
   , quantifierName
   )
 import Glassbox.Spec (CommandId(..), EventId(..), FactId(..), RefusalId(..), StateId(..))
@@ -75,7 +78,7 @@ printText e = joinWith "\n" (notes <> header <> sections) <> "\n"
   notes = map (\n -> if n == "" then "#" else "# " <> n) e.notes
   header =
     [ "ensemble  " <> e.id <> "  " <> quote e.title
-    , "format    " <> show e.version
+    , "format    " <> show (ensembleVersionFor e)
     ]
   sections = concatMap section
     [ { name: "roles", lines: map (\r -> [ "  " <> raw r.id <> "  " <> r.machine <> "  " <> quote r.label ]) e.roles }
@@ -94,6 +97,7 @@ printText e = joinWith "\n" (notes <> header <> sections) <> "\n"
     [ "  " <> raw r.role <> " " <> rawCommand r.command
         <> maybe "" (\a -> "  answered " <> rawEvent a) r.answered
         <> "  ->  " <> rawEvent r.event <> "  " <> path r.path
+        <> maybe "" (\w -> "  where " <> rawPair w) r.whose
     ]
       <> map (\s -> "    set  " <> rawFact s.fact <> "  from  " <> rawPair s.pair) r.set
 
@@ -101,6 +105,7 @@ printText e = joinWith "\n" (notes <> header <> sections) <> "\n"
     [ "  " <> raw d.role <> "  " <> rawFact d.fact <> "  " <> quantifierName d.quantifier <> "  " <> path d.path
         <> maybe "" (\w -> "  where " <> rawPair w) d.whose
         <> maybe "" (\ss -> "  in " <> joinWith ", " (map rawState ss)) d.states
+        <> maybe "" (\w -> "  wakes " <> rawEvent w.event <> maybe "" (\b -> if b then " when true" else " when false") w.when) d.wake
     ]
 
   path (p :: Path) = directionName p.direction <> " " <> rawRelation p.relation
@@ -134,7 +139,7 @@ parseText text = do
   { head: formatLine, tail: entries } <- note "a `format` line follows the `ensemble` line" (uncons afterHeader)
   version <- parseFormat formatLine
   final <- foldl (\acc l -> acc >>= \st -> line st l) (Right { section: "", e: start id title version notes }) entries
-  pure final.e
+  pure (final.e { version = ensembleVersionFor final.e })
   where
   isNote l = case stripPrefix (Pattern "#") l of
     Just _ -> true
@@ -186,14 +191,19 @@ parseText text = do
       Right (e { relations = snoc init (r { pairFacts = snoc r.pairFacts { id: PairFactId p, label } }) })
     _, _ -> failAt l "a pair fact is: pair <pair-fact> \"<label>\", under a relation"
 
-  route l tokens e = case tokens of
-    [ Word r, Word c, Word "->", Word ev, Word dir, Word rel ] -> do
+  route l tokens e = case routeWhere tokens of
+    Tuple [ Word r, Word c, Word "->", Word ev, Word dir, Word rel ] whose -> do
       path <- pathOf l dir rel
-      Right (e { routes = snoc e.routes { role: RoleId r, command: CommandId c, answered: Nothing, event: EventId ev, path, set: [] } })
-    [ Word r, Word c, Word "answered", Word a, Word "->", Word ev, Word dir, Word rel ] -> do
+      Right (e { routes = snoc e.routes { role: RoleId r, command: CommandId c, answered: Nothing, event: EventId ev, path, whose, set: [] } })
+    Tuple [ Word r, Word c, Word "answered", Word a, Word "->", Word ev, Word dir, Word rel ] whose -> do
       path <- pathOf l dir rel
-      Right (e { routes = snoc e.routes { role: RoleId r, command: CommandId c, answered: Just (EventId a), event: EventId ev, path, set: [] } })
-    _ -> failAt l "a route is: <role> <command> [answered <event>] -> <event> along|against <relation>"
+      Right (e { routes = snoc e.routes { role: RoleId r, command: CommandId c, answered: Just (EventId a), event: EventId ev, path, whose, set: [] } })
+    _ -> failAt l "a route is: <role> <command> [answered <event>] -> <event> along|against <relation> [where <pair-fact>]"
+
+  -- A trailing `where <pair-fact>`, taken off the end.
+  routeWhere tokens = case Array.takeEnd 2 tokens of
+    [ Word "where", Word p ] -> Tuple (Array.dropEnd 2 tokens) (Just (PairFactId p))
+    _ -> Tuple tokens Nothing
 
   setting l tokens e = case tokens, Array.unsnoc e.routes of
     [ Word "set", Word f, Word "from", Word p ], Just { init, last: r } ->
@@ -208,9 +218,22 @@ parseText text = do
         "none" -> Right None
         _ -> failAt l ("a quantifier is every, some or none, not " <> q)
       path <- pathOf l dir rel
-      { whose, states } <- tail l more
-      Right (e { derived = snoc e.derived { role: RoleId r, fact: FactId f, quantifier, path, whose, states } })
-    _, _ -> failAt l "a derived fact is: <role> <fact> every|some|none along|against <relation> [where <pair-fact>] [in <state>, ...]"
+      let
+        wakesAt = Array.findIndex (case _ of
+          Word "wakes" -> true
+          _ -> false) more
+        before = maybe more (\i -> Array.take i more) wakesAt
+        after = maybe [] (\i -> drop (i + 1) more) wakesAt
+      { whose, states } <- tail l before
+      wake <- case wakesAt of
+        Nothing -> Right Nothing
+        Just _ -> case after of
+          [ Word ev ] -> Right (Just { event: EventId ev, when: Nothing })
+          [ Word ev, Word "when", Word "true" ] -> Right (Just { event: EventId ev, when: Just true })
+          [ Word ev, Word "when", Word "false" ] -> Right (Just { event: EventId ev, when: Just false })
+          _ -> failAt l "wakes is: wakes <event> [when true|false]"
+      Right (e { derived = snoc e.derived { role: RoleId r, fact: FactId f, quantifier, path, whose, states, wake } })
+    _, _ -> failAt l "a derived fact is: <role> <fact> every|some|none along|against <relation> [where <pair-fact>] [in <state>, ...] [wakes <event> [when true|false]]"
 
   tail l more = case more of
     [] -> Right { whose: Nothing, states: Nothing }
@@ -253,8 +276,8 @@ parseFormat l = do
   tokens <- tokenise l
   case tokens of
     [ Word "format", Word n ] -> case Int.fromString n of
-      Just v | v <= 1 -> Right v
-      Just v -> failAt l ("format " <> show v <> "; this build reads 1")
+      Just v | v <= ensembleVersion -> Right (max 1 v)
+      Just v -> failAt l ("format " <> show v <> "; this build reads " <> show ensembleVersion)
       Nothing -> failAt l "format is a number"
     _ -> failAt l "the second line is: format <n>"
 

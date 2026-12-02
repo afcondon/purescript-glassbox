@@ -12,7 +12,7 @@ module Glassbox.CLI.Ensemble
 
 import Prelude
 
-import Data.Array (length, null, snoc)
+import Data.Array (length, null)
 import Data.Array as Array
 import Data.Either (Either(..))
 import Data.Foldable (for_, foldl, lookup)
@@ -24,10 +24,11 @@ import Effect (Effect)
 import Effect.Console (error, log)
 import Glassbox.CLI.Read (readMachines)
 import Glassbox.Ensemble (Ensemble, InstanceId(..), machinesFor)
-import Glassbox.Ensemble.Codec (Population, groundAt, parseEnsemble, parsePopulation, printEnsemblePretty)
-import Glassbox.Ensemble.Lint (checkGround, lintAll)
+import Glassbox.Ensemble.Codec (Population, groundAfter, parseEnsemble, parsePopulation, printEnsemblePretty)
+import Data.Set as Set
+import Glassbox.Ensemble.Lint (checkGround, checkScript, lintAll)
 import Glassbox.Ensemble.Lower.TLA (lowerEnsembleTla)
-import Glassbox.Ensemble.Run (Cause(..), Joint, Line, causeText, inject, seat, settle, statesOf)
+import Glassbox.Ensemble.Run (Cause(..), Ending(..), Joint, Line, causeText, injectWith, seat, settleWatching, statesOf)
 import Glassbox.Ensemble.Text (parseText, printText)
 import Glassbox.Lint (explain, rejections, warnings)
 import Glassbox.Spec (CommandId(..), EventId(..), Outcome(..), RefusalId(..), StateId(..))
@@ -99,26 +100,32 @@ runCmd file dir populationFile events = withEnsemble file \ensemble -> withPopul
       setExitCode 1
     Right resolved -> do
       let
-        groundOf performed = groundAt population performed
-        problems = checkGround ensemble (groundOf [])
+        groundOf performed = groundAfter population performed
+        problems = checkGround ensemble (groundOf Set.empty) <> checkScript ensemble population
       if not (null problems) then do
         for_ problems \p -> error ("!! " <> p)
         setExitCode 1
       else do
         let
-          perform performed line = Tuple (snoc performed (Tuple line.instance line.command)) (lookup line.command population.host.answers)
+          perform performed line = Tuple (Set.insert (Tuple line.instance line.command) performed) (lookup line.command population.host.answers)
           seats = Array.mapMaybe (\i -> map (Tuple i.id) i.seat) population.instances
           step acc next = case acc of
-            Left stuck -> Left stuck
-            Right { joint, host } -> settle ensemble resolved groundOf perform 10000 host (next joint)
-          result = foldl step (Right { joint: seat ensemble resolved (groundOf []) seats, host: [] })
-            ([ identity ] <> map (\s -> inject s.instance s.event) population.script)
+            Rested { joint, host } -> settleWatching ensemble resolved groundOf perform 10000 host (next joint)
+            ended -> ended
+          result = foldl step (Rested { joint: seat ensemble resolved (groundOf Set.empty) seats, host: Set.empty })
+            ([ identity ] <> map (\s -> injectWith s.instance s.event s.set) population.script)
         case result of
-          Left { joint } -> do
+          Rested { joint } -> log (traceText events joint)
+          OutOfFuel { joint } -> do
             log (traceText events joint)
             error "!! the ripple did not come to rest within 10000 commands"
             setExitCode 1
-          Right { joint } -> log (traceText events joint)
+          Cycled { joint } cycle -> do
+            log (traceText events joint)
+            error ("!! the run does not come to rest: lines #" <> show cycle.first <> " to #" <> show cycle.last
+              <> " repeat for ever (the joint state before them recurs). Instances: "
+              <> joinWith ", " (map unInstance cycle.instances) <> ". Commands: " <> joinWith ", " (map unCommand cycle.commands))
+            setExitCode 1
 
 -- | The plan, as the dry run printed it: every command in the order emitted,
 -- | what caused it, and what its guard read. With `events`, every delivery
