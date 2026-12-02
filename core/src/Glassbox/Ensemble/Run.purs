@@ -204,6 +204,9 @@ type Joint =
   , current :: Map InstanceId StateId
   , stateHash :: Int
   , seen :: Map (Tuple InstanceId FactId) Boolean
+  , wakeGround :: Array Pair
+  , groundDirty :: Boolean
+  , wakeEvaluations :: Int
   }
 
 -- | Where `advance` stopped: everything at rest, or a command the host owes.
@@ -268,6 +271,9 @@ seat ensemble machines ground seats = noteWakes ensemble ix (foldl seatOne empty
     , current: Map.empty
     , stateHash: 0
     , seen: Map.empty
+    , wakeGround: wakeProjection ensemble ground
+    , groundDirty: false
+    , wakeEvaluations: 0
     }
   seats' = Map.fromFoldable seats
   seatOne joint inst = case Map.lookup inst.role machines of
@@ -328,12 +334,13 @@ advance :: Ensemble -> Machines -> Ground -> Joint -> Progress
 advance ensemble machines ground = go
   where
   ix = indexGround ground
-  go joint = case uncons joint.queue of
+  go joint = step' (noteGround ensemble ground joint)
+  step' joint = case uncons joint.queue of
     Nothing -> AtRest joint
     Just { head: Perform n, tail } -> case index joint.trace (n - 1) of
       Just line -> Owes line (joint { queue = tail })
-      Nothing -> go (joint { queue = tail })
-    Just { head: Deliver d, tail } -> go (deliver ensemble machines ix d (joint { queue = tail }))
+      Nothing -> step' (joint { queue = tail })
+    Just { head: Deliver d, tail } -> step' (deliver ensemble machines ix d (joint { queue = tail }))
 
 deliver :: Ensemble -> Machines -> Index -> Delivery -> Joint -> Joint
 deliver ensemble machines ix d joint = case lookupInstance ix d.instance, Map.lookup d.instance joint.current of
@@ -373,7 +380,7 @@ deliver ensemble machines ix d joint = case lookupInstance ix d.instance, Map.lo
                 }
               owed = owe d.instance d.cause via reads record.commands moved
             in
-              wakeUp ensemble ix d.cause (comeToRest d.instance owed)
+              wakeUp ensemble ix d.cause (Just d.instance) (comeToRest d.instance owed)
   _, _ -> joint
 
 -- | The host's answer to command `n`: queue the answer to the instance that
@@ -396,7 +403,7 @@ answer ensemble _machines ground n reply joint = case index joint.trace (n - 1) 
           Nothing -> comeToRest line.instance queued
           Just _ -> queued
       in
-        wakeUp ensemble ix (After n) rested
+        wakeUp ensemble ix (After n) Nothing (noteGround ensemble ground rested)
   where
   ix = indexGround ground
   routeOut inst line (Tuple i route) =
@@ -427,12 +434,37 @@ comeToRest who joint =
 -- | The wakes: every waking derived fact, at every instance of its role, by
 -- | id; where its value changed (in the direction named), queue its event.
 -- | Nothing at all for an ensemble with no wakes.
-wakeUp :: Ensemble -> Index -> Cause -> Joint -> Joint
-wakeUp ensemble ix cause joint =
-  if null waking then joint else foldl visit joint (sortBy (comparing _.id) ix.ground.instances)
+-- |
+-- | **Only where a change could have been seen.** A derived fact at an
+-- | instance reads the states of the instances its path reaches and the pairs
+-- | of its relation. So after a step it can have changed only at an instance
+-- | from which the path reaches the one that moved, or anywhere if the host
+-- | handed over a ground whose pairs for the waking facts' relations differ
+-- | (`noteGround`). Every other instance's value is the one it last saw, so
+-- | evaluating it there could never queue a wake, and is skipped. The
+-- | instances evaluated are taken in id order and the facts in file order,
+-- | so the wakes queued are exactly those the full sweep queued, in the same
+-- | order. Until 2026-12-02 (evening) it was the full sweep, every instance
+-- | at every step: steps x instances x reach.
+wakeUp :: Ensemble -> Index -> Cause -> Maybe InstanceId -> Joint -> Joint
+wakeUp ensemble ix cause moved joint =
+  if null waking then joint
+  else if joint.groundDirty then foldl (visit (\_ _ -> true)) (joint { groundDirty = false }) (sortBy (comparing _.id) ix.ground.instances)
+  else case moved of
+    Nothing -> joint
+    Just mover ->
+      let
+        -- For each waking fact, the instances from which its path reaches
+        -- the mover: the path followed backwards from the mover.
+        reaching = map (\d -> Tuple d.fact (reachedWhere ix (backwards d.path) Nothing mover)) waking
+        near inst d = maybe false (\(Tuple _ is) -> inst.id `elem` is) (find (\(Tuple f _) -> f == d.fact) reaching)
+        candidates = sort (nub (concatMap (\(Tuple _ is) -> is) reaching))
+        instances = Array.mapMaybe (lookupInstance ix) candidates
+      in
+        foldl (visit near) joint instances
   where
   waking = filter (\d -> maybe false (const true) d.wake) ensemble.derived
-  visit j inst = foldl (check inst) j (filter (\d -> d.role == inst.role) waking)
+  visit near j inst = foldl (check inst) j (filter (\d -> d.role == inst.role && near inst d) waking)
   check inst j d = case d.wake of
     Nothing -> j
     Just w ->
@@ -440,11 +472,38 @@ wakeUp ensemble ix cause joint =
         key = Tuple inst.id d.fact
         now = (evaluate ix j inst.id d).value
         before = Map.lookup key j.seen
-        recorded = j { seen = Map.insert key now j.seen }
+        recorded = j { seen = Map.insert key now j.seen, wakeEvaluations = j.wakeEvaluations + 1 }
         fires = before /= Nothing && before /= Just now && maybe true (_ == now) w.when
       in
         if fires then recorded { queue = snoc recorded.queue (Deliver { instance: inst.id, event: w.event, cause, sender: Nothing, facts: [] }) }
         else recorded
+
+  backwards path = path
+    { direction = case path.direction of
+        Along -> Against
+        Against -> Along
+    }
+
+-- | The pairs a waking fact can read: those of the waking facts' relations,
+-- | in the host's order. Empty for an ensemble with no wakes.
+wakeProjection :: Ensemble -> Ground -> Array Pair
+wakeProjection ensemble ground =
+  if null relations then [] else filter (\p -> p.relation `elem` relations) ground.pairs
+  where
+  relations = nub (map (_.path.relation) (filter (\d -> maybe false (const true) d.wake) ensemble.derived))
+
+-- | Has the host handed over a ground in which a waking fact could read
+-- | something different? Compared, pair by pair, with the projection kept
+-- | from the last ground: one pass over the waking relations' pairs, which a
+-- | full sweep of wakes would make once per instance. A host that lists the
+-- | same pairs in another order is taken to have changed them; that costs one
+-- | full sweep and changes no wake.
+noteGround :: Ensemble -> Ground -> Joint -> Joint
+noteGround ensemble ground joint =
+  let projection = wakeProjection ensemble ground
+  in if null projection && null joint.wakeGround then joint
+     else if projection == joint.wakeGround then joint
+     else joint { wakeGround = projection, groundDirty = true }
 
 -- | Record every waking fact's value at seating, so that a wake fires on a
 -- | change and not on the first look.
@@ -454,7 +513,7 @@ noteWakes ensemble ix joint = foldl note joint do
   d <- filter (\d -> d.role == inst.role && maybe false (const true) d.wake) ensemble.derived
   pure (Tuple inst d)
   where
-  note j (Tuple inst d) = j { seen = Map.insert (Tuple inst.id d.fact) (evaluate ix j inst.id d).value j.seen }
+  note j (Tuple inst d) = j { seen = Map.insert (Tuple inst.id d.fact) (evaluate ix j inst.id d).value j.seen, wakeEvaluations = j.wakeEvaluations + 1 }
 
 -- =============================================================================
 -- Settling

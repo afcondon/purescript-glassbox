@@ -12,6 +12,7 @@ module Test.Unit.EnsembleRound2
 import Prelude
 
 import Data.Array (any, filter, find, length, null)
+import Data.Array as Array
 import Data.Either (Either(..))
 import Data.Maybe (Maybe(..))
 import Data.Set (Set)
@@ -316,7 +317,27 @@ round2Units = do
               Left _ -> false
             Left _ -> false
         )
-      pure [ a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r ]
+      -- Wakes are evaluated only where a change could have been seen: at the
+      -- instances whose path reaches the one that moved, or everywhere when the
+      -- host hands over a changed ground. Counted, not timed. A comb of 20
+      -- independent pairs (a_k working, c_k waiting on it): the full sweep
+      -- evaluated all 40 instances after every one of ~100 steps.
+      let
+        combGround :: Ground
+        combGround =
+          { instances: Array.concatMap (\k -> [ part ("a" <> show k), part ("c" <> show k) ]) (Array.range 10 29)
+          , pairs: map (\k -> { relation: RelationId "upstream-of", from: InstanceId ("c" <> show k), to: InstanceId ("a" <> show k), facts: [ Tuple (PairFactId "can-change") true ] }) (Array.range 10 29)
+          }
+        part n = { id: InstanceId n, role: RoleId "part", config: [], facts: [] }
+        combSeats = Array.concatMap (\k -> [ Tuple (InstanceId ("a" <> show k)) (StateId "working"), Tuple (InstanceId ("c" <> show k)) (StateId "done") ]) (Array.range 10 29)
+        combed = settle wake.ensemble wake.machines (const combGround) (\hv line -> failing hv line) 1000 Set.empty
+          (seat wake.ensemble wake.machines combGround combSeats)
+      t <- check "4. wakes are evaluated only near the instance that moved: a comb of 20 pairs costs under 7 evaluations a pair, not 40 a step"
+        ( case combed of
+            Right { joint } -> joint.wakeEvaluations <= 7 * 20 && length joint.trace >= 4 * 20
+            Left _ -> false
+        )
+      pure [ a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r, t ]
     _, _, _, _ -> do
       log "  FATAL a round-two fixture does not load"
       x <- check "the round-two fixtures load" false
