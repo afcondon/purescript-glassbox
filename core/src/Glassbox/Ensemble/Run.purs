@@ -117,12 +117,16 @@ type Delivery =
   , sender :: Maybe Sender
   }
 
--- | One derived fact a guard read: its value, and the instances it was
--- | computed from, each with the cause that brought it into the membership
--- | the value depended on.
+-- | One derived fact a guard read: its value; `over`, every instance it
+-- | ranged over (after any `where`), which is what a host resolving a command
+-- | such as `move-pin` needs; and `from`, the instances whose **states** the
+-- | value depended on, each with the cause that brought it into the
+-- | membership that mattered. A fact with no `in` reads no state, so its
+-- | `from` is empty.
 type Reading =
   { fact :: FactId
   , value :: Boolean
+  , over :: Array InstanceId
   , from :: Array { instance :: InstanceId, cause :: Cause }
   }
 
@@ -425,7 +429,7 @@ reachedPairs ground path from = sortBy (comparing (\(Tuple i _) -> i)) (map with
 -- | A derived fact's value at an instance, and what it was computed from.
 evaluate :: Ground -> Joint -> InstanceId -> Derived -> Reading
 evaluate ground joint self d =
-  { fact: d.fact, value, from: if null wanted then [] else map cite cited }
+  { fact: d.fact, value, over: candidates, from: if null wanted then [] else map cite cited }
   where
   candidates = map (\(Tuple i _) -> i) (filter chosen (reachedPairs ground d.path self))
   chosen (Tuple _ p) = case d.whose of

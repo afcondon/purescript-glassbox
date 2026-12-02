@@ -147,6 +147,7 @@ ensembleUnits = do
                 map _.fact line.reads == map wrap [ "heating-wants", "water-wants" ]
                   && all (\r -> not r.value) line.reads
                   && any (\r -> any (\x -> x.instance == InstanceId "radiators" && x.cause == Injected) r.from) line.reads
+                  && map _.over line.reads == [ [ InstanceId "radiators" ], [ InstanceId "cylinder" ] ]
               Nothing -> false
             Left _ -> false
         )

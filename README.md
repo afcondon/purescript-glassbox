@@ -50,13 +50,17 @@ library's manifest. The CLI is where that IO lives, and it is as thin as
 reading, parsing, and writing allows:
 
 ```sh
-spago run -p glassbox-cli -- lint core/machines
-spago run -p glassbox-cli -- render-all core/machines core/machines/rendered
+spago run -p glassbox-cli -- lint core/machines [config=value ...]
+spago run -p glassbox-cli -- edges core/machines [config=value ...]
+spago run -p glassbox-cli -- render-all core/machines core/machines/rendered [config=value ...]
 spago run -p glassbox-cli -- vocabulary <machines> <out-dir> <module-prefix> [regen-command]
 ```
 
 `render-all` dumps every machine in every candidate syntax **and as a
-state diagram**; `vocabulary` emits each machine's alphabet as a
+state diagram** (with a config assignment, only the diagram, drawn under it:
+`package.deploys=true.mermaid.txt`); the reachability lint tries every
+assignment of the boolean config and says which states only some assignment
+reaches; `vocabulary` emits each machine's alphabet as a
 PureScript module of rows. Both read their input **through the codec**, so
 a tool can only describe a machine the runtime would itself accept.
 
@@ -82,6 +86,9 @@ targets. A printer nobody can see is a printer nobody checks.
 | `Glassbox.Lower.TLA` / `Glassbox.Lower.SMT` | a machine's rules as TLA+ operators and SMT-LIB definitions, for proving things of the machine that runs; refused with reasons when a logic cannot state it |
 | `Glassbox.Lint` | the correctness lints that replace the compiler at the boundary. Rejections gate the boot; warnings do not |
 | `Glassbox.Export.PureScript` | one-way export of a machine's **alphabet** — its states and commands as rows — so a host can be exhaustive over them. Emits no transitions, so it cannot disagree with the artifact about behaviour |
+| `Glassbox.Ensemble` | the second artifact: roles, relations, routes, derived facts, holding; and the host's ground |
+| `Glassbox.Ensemble.Run` | the ensemble's runtime: a pure step over the joint state, with an exact trace |
+| `Glassbox.Ensemble.Codec` / `.Text` / `.Lint` / `.Lower.TLA` | its wire form, its text form, its lints and alphabet pin, its lowering |
 | `Glassbox.Draw` | *(glassbox-draw)* edges → `DataViz.Layout.StateMachine` |
 
 ## Running one: the six answers
@@ -107,6 +114,10 @@ is that the *same* machine runs in places that do not resemble each other,
 and a driver that only ran under one effect system would concede the
 argument at the last step. `Test.Unit.Drive` drives a machine in `State`
 with `fork = identity`; that module existing is the proof.
+
+Every command of a step is performed before any answer is fed back, and the
+answers then fire in the order the commands were declared: a state with two
+answering entry commands runs both, whatever the first answer does.
 
 `perform` answers with an **event, not a result** — completion is an event,
 which is what keeps a failure arm in the enumeration where a lint can see
@@ -207,9 +218,27 @@ better for it.
 arrived by* cannot be said. Shipping both shapes at once is how a format
 becomes unreadable; this one waits for an application that needs it.
 
-**Composition.** A real boiler serves heating and hot water as
-independent circuits. Two machines sharing a resource cannot be said in
-this format.
+**Composition, inside a machine.** A machine is still one flat machine:
+it cannot contain another, and it cannot be two at once.
+
+What used to be listed here, two machines sharing a resource, now exists
+**beside** the machine format rather than in it: see "Ensembles" below. The
+boiler that was the example (heating and hot water sharing one burner) is
+`core/ensembles/boiler.ensemble`, over the corpus's unchanged `heating.json`
+and two new machines, in zero lines of PureScript. What composition still
+does not give, tried and written up in
+`docs/kb/plans/glassbox-open-forks.md` ("Composition: three claims on the
+format"):
+
+- **A product whose components depend on each other.** Two machines joined
+  by a relation read well, and run wrong when one's entry command should wait
+  for the other's state (the portfolio's copy: dirty and behind).
+- **Seat-time decisions over neighbours.** An instance that decides its state
+  from a neighbour's, at seating, reads a neighbour that may not have decided
+  yet. There is no seating order in the ensemble.
+- **Arguments on commands** are still absent, and need not be: the
+  ensemble's trace names the delivery and the instances a guard ranged over,
+  which is what a host resolving `move-pin` or `reconcile` wants.
 
 **A history state.** A machine has no memory, so a state cannot return
 whence it came. Three independent machines have now wanted it — the
@@ -217,6 +246,75 @@ looper's pause/resume, and Bosun's `reloading`, which cannot know whether
 it was entered from `held` or `raised`. Each time the honest workaround
 has been to narrow the machine rather than widen the format, and each time
 that has been defensible; it will not always be.
+
+## Ensembles: machines that talk
+
+An **ensemble** is a second kind of file, `<id>.ensemble` (text) or
+`<id>.ensemble.json` (wire). It says how instances of machines are joined
+and never what any machine does. Written for the portfolio tool, whose two
+machines run as hundreds of instances; the plan is
+`docs/kb/plans/glassbox-composition.md`, and its "Design, as built" section
+is the reference.
+
+```
+ensemble  boiler  "One boiler: heating and hot water sharing a burner"
+format    1
+
+roles
+  burner  burner  "The burner both circuits share"
+  heating  heating  "The central heating circuit"
+  hot-water  hot-water  "The hot water circuit"
+
+relations
+  fired-by  heating -> burner  "The heating circuit's heat comes from this burner"
+  water-fired-by  hot-water -> burner  "The cylinder's heat comes from this burner"
+
+routes
+  heating burner-on  ->  demand  along fired-by
+  heating burner-off  ->  release  along fired-by
+  ...
+
+derived
+  burner  heating-wants  some  against fired-by  in heating, boosting
+  burner  water-wants  some  against water-fired-by  in reheating
+```
+
+- **Roles** name machines. **Relations** are directed between roles and may
+  declare **pair facts**; the host supplies the instances and the pairs, as
+  it supplies facts.
+- **Routes**: a command performed by one instance becomes an event on the
+  instances a relation reaches (`along` or `against` it), optionally only
+  when the host answered it with a given event, and may set **delivery
+  facts** on the receiver from the pair.
+- **Derived facts**: a truth fact computed as `every`, `some` or `none` of
+  the related instances being in a set of states.
+- **Holding**: refusal tags that mean "not now": the event is held and
+  delivered again when the receiver comes to rest. That is how the format
+  stayed unchanged: a machine says `refuse busy`, and the ensemble says that
+  `busy` is held. There is no `defer` outcome.
+
+`Glassbox.Ensemble.Run` is a pure step over the joint state, stepping each
+instance with `Glassbox.Run.step` unmodified. Its order is fixed by a stated
+rule (role order then instance id; one FIFO queue; answers, then routes in
+file order, receivers by id), so the host's listing order decides nothing,
+and its trace cites, for every derived fact a guard read, the delivery that
+brought each instance into the membership that mattered. **The claim,
+extended:** given the same instances, pairs and input events, an ensemble
+reaches the same joint state and emits the same commands in the same order.
+
+`Glassbox.Ensemble.Lower.TLA` lowers an ensemble over a finite population to
+one TLA+ module over the machines' own lowerings, with the population's dry
+host, performing commands in **any** order so that what TLC proves holds for
+every order the host's commands might finish in.
+
+```sh
+spago run -p glassbox-cli -- ensemble lint  core/ensembles/boiler.ensemble core/machines
+spago run -p glassbox-cli -- ensemble run   core/ensembles/boiler.ensemble core/machines core/ensembles/boiler.population.json --events
+spago run -p glassbox-cli -- ensemble lower tla core/ensembles/boiler.ensemble core/machines core/ensembles/boiler.population.json <out>
+spago run -p glassbox-cli -- ensemble text|json <ensemble>
+```
+
+The Rust runtime runs machines, not ensembles.
 
 ## Three surfaces, one value
 
