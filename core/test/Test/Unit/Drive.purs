@@ -130,9 +130,80 @@ driveUnits = do
         == [ "-> working", "arm 250.0", "begin", "-> done", "disarm", "cleanup" ]
     )
 
+  -- A1 (glassbox-composition.md): two entry commands that each answer. Every
+  -- entry command of the state runs before either answer is fed back, and the
+  -- answers then arrive in declared order. Before this, `published` moved the
+  -- machine to `announcing`, whose own entry ran, and only then did the second
+  -- command of `publishing` run, in a state the machine had left.
+  l <- check "two answering entry commands both run before either answer moves the machine"
+    ( (runTwo (sid "idle") (fire twoWiring (EventId "go"))).did
+        == [ "-> publishing", "publish", "announce-release", "-> told", "notice", "-> released" ]
+    )
+  m <- check "and the answers are fired in the order the commands were declared"
+    ((runTwo (sid "idle") (fire twoWiring (EventId "go"))).phase == sid "released")
+
   j <- check "start enters the machine's own initial state"
     ((run (sid "elsewhere") (start wiring)).phase == sid "idle")
   k <- check "and a state that asks for nothing on entry disarms rather than leaving one running"
     ((run (sid "elsewhere") (start wiring)).did == [ "-> idle", "disarm" ])
 
-  pure [ a, b, c, d, e, f, g, h, i, j, k ]
+  pure [ a, b, c, d, e, f, g, h, i, j, k, l, m ]
+
+-- | The portfolio's gap 5, smallest form: `publishing` owes two commands and
+-- | each answers. `published` moves to `told`, which has an entry command of
+-- | its own that answers nothing, and `announced` moves on to `released`.
+-- |
+-- | Under the old driver the log was `-> publishing, publish, -> told, notice,
+-- | announce-release, -> released`: `notice` (told's entry) ran BEFORE
+-- | `announce-release` (publishing's), and announce-release ran in `told`.
+twoAnswers :: Spec
+twoAnswers = blank
+  { id = "two-answers"
+  , initial = sid "idle"
+  , states =
+      [ st "idle"
+      , doing "publishing" [ "publish", "announce-release" ] []
+      , doing "told" [ "notice" ] []
+      , st "released"
+      ]
+  , events = [ ev "go", ev "published", ev "announced" ]
+  , commands = [ command "publish", command "announce-release", command "notice" ]
+  , rules =
+      [ { from: sid "idle", on: eid "go", cases: [ to always "publishing" ] }
+      , { from: sid "idle", on: eid "published", cases: [ stay always ] }
+      , { from: sid "idle", on: eid "announced", cases: [ stay always ] }
+      , { from: sid "publishing", on: eid "go", cases: [ stay always ] }
+      , { from: sid "publishing", on: eid "published", cases: [ to always "told" ] }
+      , { from: sid "publishing", on: eid "announced", cases: [ stay always ] }
+      , { from: sid "told", on: eid "go", cases: [ stay always ] }
+      , { from: sid "told", on: eid "published", cases: [ stay always ] }
+      , { from: sid "told", on: eid "announced", cases: [ to always "released" ] }
+      , { from: sid "released", on: eid "go", cases: [ stay always ] }
+      , { from: sid "released", on: eid "published", cases: [ stay always ] }
+      , { from: sid "released", on: eid "announced", cases: [ stay always ] }
+      ]
+  }
+  where
+  eid = EventId
+
+twoWiring :: Wiring (State Host)
+twoWiring =
+  { spec: twoAnswers
+  , phase: gets _.phase
+  , move: \p -> modify_ (\h -> h { phase = p, did = snoc h.did ("-> " <> raw p) })
+  , world: pure (worldFrom twoAnswers)
+  , perform: \(CommandId c) -> do
+      modify_ (\h -> h { did = snoc h.did c })
+      pure case c of
+        "publish" -> Just (EventId "published")
+        "announce-release" -> Just (EventId "announced")
+        _ -> Nothing
+  , refused: \(RefusalId r) -> modify_ (\h -> h { did = snoc h.did ("refused " <> r) })
+  , fork: identity
+  , arm: \_ -> pure unit
+  }
+  where
+  raw (StateId s) = s
+
+runTwo :: StateId -> State Host Unit -> Host
+runTwo = run

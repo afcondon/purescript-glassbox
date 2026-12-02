@@ -23,9 +23,10 @@ import Data.Maybe (Maybe(..))
 import Data.String (contains)
 import Data.String.Pattern (Pattern(..))
 import Effect (Effect)
-import Glassbox.Lint (Severity(..), lint, accepts, rejections, warnings)
-import Glassbox.Spec (Clock(..), Expr(..), Outcome(..), Spec, StateId(..), Value(..))
-import Test.Fixture (always, blank, cid, command, doing, ev, refusal, refuse, sid, st, stay, to)
+import Glassbox.Lint (lint, lintWith, accepts, rejections, warnings)
+import Data.Tuple (Tuple(..))
+import Glassbox.Spec (Clock(..), ConfigId(..), Expr(..), Guard(..), Spec, StateId(..), Value(..))
+import Test.Fixture (always, blank, bool, cfg, command, doing, ev, refusal, refuse, sid, st, stay, to)
 import Test.Harness (check, section)
 
 -- | A small machine that passes every lint: two states, two events, a command
@@ -167,7 +168,41 @@ lintUnits = do
         )
     )
 
-  pure [ a, b, c, d, e, f, g, h, i, j, j2, k, l, m, n, o, p, q ]
+  -- A2 (glassbox-composition.md): reachability under every assignment of the
+  -- boolean config. `ghost` is named by a rule, so the old guard-blind walk
+  -- counted it reachable; its guard is `wide and not wide`, so no assignment
+  -- reaches it. `wing` is reached only when `wide` is turned on.
+  let
+    configured = sound
+      { config = [ cfg "wide" (bool false) ]
+      , states = sound.states <> [ st "ghost", st "wing" ]
+      , rules =
+          [ { from: sid "off"
+            , on: sid' "flip"
+            , cases:
+                [ to (Just (And [ Holds (ConfigOf (ConfigId "wide")), Not (Holds (ConfigOf (ConfigId "wide"))) ])) "ghost"
+                , to (Just (Holds (ConfigOf (ConfigId "wide")))) "wing"
+                , to always "on"
+                ]
+            }
+          , { from: sid "ghost", on: sid' "flip", cases: [ to always "off" ] }
+          , { from: sid "ghost", on: sid' "poke", cases: [ stay always ] }
+          , { from: sid "wing", on: sid' "flip", cases: [ to always "off" ] }
+          , { from: sid "wing", on: sid' "poke", cases: [ stay always ] }
+          ] <> drop1 sound.rules
+      }
+  r <- check "a state named by a rule but reached under no assignment of the config warns"
+    (warnedBy "reachability" "`ghost` cannot be reached from `off` under any assignment of its boolean config" configured)
+  s' <- check "a state reached only under a non-default assignment is named with that assignment"
+    (warnedBy "reachability" "`wing` is reached only when `wide = true`, not under the declared defaults" configured)
+  t <- check "and under that assignment as the baseline it is not mentioned"
+    ( not (any (\f -> contains (Pattern "`wing`") f.message) (lintWith [ Tuple (ConfigId "wide") (bool true) ] configured))
+        && any (\f -> contains (Pattern "`ghost` cannot be reached") f.message) (lintWith [ Tuple (ConfigId "wide") (bool true) ] configured)
+    )
+  u <- check "none of which gates the boot"
+    (accepts configured)
+
+  pure [ a, b, c, d, e, f, g, h, i, j, j2, k, l, m, n, o, p, q, r, s', t, u ]
   where
   sid' = (_.id) <<< ev
   drop1 xs = filter (\r -> not (r.from == sid "off" && r.on == sid' "flip")) xs

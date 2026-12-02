@@ -66,7 +66,8 @@ pub trait Host {
 /// runs, and each command goes through `fork`, so a host that paints has
 /// painted by the time the request goes out.
 ///
-/// A command that yields an event feeds it straight back in. That recursion
+/// A command that yields an event feeds it back in, once every command of
+/// the step has run (see `run_all`). That recursion
 /// terminates because a machine that answers an event with a command has to
 /// reach a state whose entry commands are empty, or it was written wrong — a
 /// thing a lint can say and this function cannot.
@@ -111,16 +112,24 @@ pub fn start<H: Host>(spec: &Spec, host: &mut H) {
     enter(spec, host, &initial)
 }
 
-/// Carry out commands, off the caller's path, feeding any follow-up event
-/// straight back in.
+/// Carry out commands, off the caller's path, then feed their answers back in.
+///
+/// **Every command of a step runs before any answer is fed back**, and the
+/// answers then arrive in the order the commands were declared. Before
+/// 2026-12-02 each answer was fired the moment its command returned, so in a
+/// state with `entry publish, announce-release` the answer to `publish`
+/// moved the machine on before `announce-release` had run. Transcribed from
+/// `Glassbox.Drive.runAll`, where the argument is written out.
 fn run_all<H: Host>(spec: &Spec, host: &mut H, cmds: Vec<CommandId>) {
-    for cmd in cmds {
-        host.fork(Box::new(move |h: &mut H| {
-            if let Some(follow_up) = h.perform(&cmd) {
-                fire(spec, h, &follow_up);
-            }
-        }));
+    if cmds.is_empty() {
+        return;
     }
+    host.fork(Box::new(move |h: &mut H| {
+        let answers: Vec<EventId> = cmds.iter().filter_map(|cmd| h.perform(cmd)).collect();
+        for answer in answers {
+            fire(spec, h, &answer);
+        }
+    }));
 }
 
 // =============================================================================

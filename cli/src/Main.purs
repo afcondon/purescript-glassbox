@@ -20,9 +20,10 @@ import Prelude
 import Data.Array (drop, filter, length, mapMaybe, null, sort)
 import Data.Array as Array
 import Data.Either (Either(..))
-import Data.Foldable (for_, or)
+import Data.Foldable (foldl, for_, or)
 import Data.Maybe (Maybe(..))
-import Data.String (Pattern(..), split, stripSuffix)
+import Data.String (Pattern(..), indexOf, joinWith, split, splitAt, stripSuffix)
+import Data.Number as Number
 import Data.Traversable (traverse)
 import Data.Tuple (Tuple(..))
 import Effect (Effect)
@@ -32,14 +33,14 @@ import Glassbox.Canonical (canonicalBytes)
 import Glassbox.Conformance (printSuite, suiteFor)
 import Glassbox.Export.Embed (embedModule)
 import Glassbox.DSL.Print (renderAll)
-import Glassbox.Edges (defaultOptions, edgesOf)
+import Glassbox.Edges (EdgeKind(..), defaultOptions, edgesOf)
 import Glassbox.Export.StateDiagram (toStateDiagram)
-import Glassbox.Run (worldFrom)
+import Glassbox.Run (setConfig, worldFrom)
 import Glassbox.Export.PureScript (moduleNameFor, vocabularyModule)
-import Glassbox.Lint (explain, lint, rejections, warnings)
+import Glassbox.Lint (explain, lintWith, rejections, warnings)
 import Glassbox.Lower.SMT (lowerSmt, tableSmt)
 import Glassbox.Lower.TLA (lowerTla, tableTla)
-import Glassbox.Spec (Spec)
+import Glassbox.Spec (ConfigId(..), EventId(..), Spec, StateId(..), Value(..), valueToString)
 import Node.Encoding (Encoding(..))
 import Node.FS.Perms (permsAll)
 import Node.FS.Sync (mkdir', readTextFile, readdir, writeTextFile)
@@ -50,7 +51,8 @@ main :: Effect Unit
 main = do
   args <- argv
   case drop2 args of
-    [ "lint", inDir ] -> lintCmd inDir
+    [ "lint", inDir ] -> lintCmd inDir []
+    [ "render-all", inDir, outDir ] -> renderAllCmd inDir outDir
     [ "canonical", inDir ] -> canonicalCmd inDir
     [ "vectors", inDir, outDir ] -> vectorsCmd inDir outDir
     [ "lower", "tla", inDir, outDir ] -> lowerCmd Tla inDir outDir
@@ -59,19 +61,32 @@ main = do
     [ "table", "smt", inDir, outDir ] -> tableCmd Smt inDir outDir
     [ "embed", inDir, outDir, prefix ] -> embedCmd inDir outDir prefix defaultRegenerate
     [ "embed", inDir, outDir, prefix, how ] -> embedCmd inDir outDir prefix how
-    [ "render-all", inDir, outDir ] -> renderAllCmd inDir outDir
     [ "vocabulary", inDir, outDir, prefix ] ->
       vocabularyCmd inDir outDir prefix defaultRegenerate
     [ "vocabulary", inDir, outDir, prefix, how ] ->
       vocabularyCmd inDir outDir prefix how
-    _ -> usage
+    rest -> withConfig rest
+
+-- | The subcommands that take a config assignment after their fixed arguments.
+withConfig :: Array String -> Effect Unit
+withConfig rest = case Array.index rest 0, Array.index rest 1, Array.index rest 2 of
+  Just "lint", Just inDir, _ -> withAssignment (drop 2 rest) (lintCmd inDir)
+  Just "edges", Just inDir, _ -> withAssignment (drop 2 rest) (edgesCmd inDir)
+  Just "render-all", Just inDir, Just outDir -> withAssignment (drop 3 rest) (diagramsCmd inDir outDir)
+  _, _, _ -> usage
 
 usage :: Effect Unit
 usage = do
   error "glassbox-cli — write out what Glassbox prints of a machine"
   error ""
-  error "  lint <machines-dir>"
-  error "      the correctness lints. Exit 1 if anything is rejected."
+  error "  lint <machines-dir> [config=value ...]"
+  error "      the correctness lints. Exit 1 if anything is rejected. With an"
+  error "      assignment, the reachability lint takes it as its baseline in place"
+  error "      of the declared defaults."
+  error ""
+  error "  edges <machines-dir> [config=value ...]"
+  error "      each machine's derived edge set, under the declared config or the"
+  error "      assignment given (facts are always enumerated)."
   error ""
   error "  canonical <machines-dir>"
   error "      each machine's canonical form, the text a machine hash is taken over."
@@ -83,8 +98,10 @@ usage = do
   error "      each machine's conformance suite: every (state x event x assignment)"
   error "      and what this runtime answers. Another runtime replays the file."
   error ""
-  error "  render-all <machines-dir> <out-dir>"
-  error "      every machine in every candidate syntax (Blocks, Table) and as a state diagram"
+  error "  render-all <machines-dir> <out-dir> [config=value ...]"
+  error "      every machine in every candidate syntax (Blocks, Table) and as a state diagram."
+  error "      With an assignment, only the state diagram, as <name>.<assignment>.mermaid.txt,"
+  error "      for each machine that declares every setting named."
   error ""
   error "  embed <machines-dir> <out-dir> <module-prefix> [regen-command]"
   error "      each machine's artifact verbatim, as a PureScript string, for a host"
@@ -107,14 +124,14 @@ drop2 = drop 2
 -- | Report every finding for every machine, and fail the process if any
 -- | artifact would be refused. Nothing is silent: a machine that passes says
 -- | so, because "no output" and "not run" look identical in a build log.
-lintCmd :: FilePath -> Effect Unit
-lintCmd inDir = do
+lintCmd :: FilePath -> Assignment -> Effect Unit
+lintCmd inDir given = do
   machines <- readMachines inDir
-  bad <- traverse report machines
+  bad <- traverse report (applicable given machines)
   when (or bad) (setExitCode 1)
   where
   report { name, spec } = do
-    let found = lint spec
+    let found = lintWith given spec
         no = rejections found
         yes = warnings found
     if null found then do
@@ -224,6 +241,82 @@ renderAllCmd inDir outDir = do
   for_ (renderAll (map (\{ name, spec } -> Tuple name spec) machines) <> diagrams) \(Tuple file content) -> do
     writeTextFile UTF8 (concat [ outDir, file ]) content
     log $ file <> "  " <> show (lines content) <> " lines"
+
+-- | A config assignment from the command line: `deploys=true publishes=false`.
+type Assignment = Array (Tuple ConfigId Value)
+
+-- | Parse `key=value` arguments, or say which one is not one and stop.
+withAssignment :: Array String -> (Assignment -> Effect Unit) -> Effect Unit
+withAssignment args k = case traverse parseSetting args of
+  Just given -> k given
+  Nothing -> do
+    error ("not a config assignment (want key=value): " <> joinWith " " args)
+    setExitCode 1
+  where
+  parseSetting arg = case indexOf (Pattern "=") arg of
+    Nothing -> Nothing
+    Just i ->
+      let { before, after } = splitAt i arg
+          raw = Array.drop 1 (split (Pattern "") after)
+          text = joinWith "" raw
+      in if before == "" then Nothing else Just (Tuple (ConfigId before) (valueOf text))
+  valueOf = case _ of
+    "true" -> VBoolean true
+    "false" -> VBoolean false
+    text -> case Number.fromString text of
+      Just n -> VNumber n
+      Nothing -> VString text
+
+-- | The machines that declare every setting the assignment names. The others
+-- | are named and passed over, since an assignment to a setting a machine
+-- | does not have would be silently meaningless.
+applicable :: Assignment -> Array Machine -> Array Machine
+applicable given = filter \{ spec } -> Array.all (\(Tuple k _) -> Array.any (\c -> c.id == k) spec.config) given
+
+assignmentText :: Assignment -> String
+assignmentText given = joinWith "," (map (\(Tuple (ConfigId k) v) -> k <> "=" <> valueToString v) given)
+
+-- | Report the machines an assignment passes over.
+passedOver :: Assignment -> Array Machine -> Effect Unit
+passedOver given machines = for_ machines \{ name, spec } ->
+  unless (Array.all (\(Tuple k _) -> Array.any (\c -> c.id == k) spec.config) given) $
+    log (name <> ".json  passed over: it does not declare every setting in " <> assignmentText given)
+
+-- | The state diagram under an assignment, one file per machine that takes it.
+diagramsCmd :: FilePath -> FilePath -> Assignment -> Effect Unit
+diagramsCmd inDir outDir given = do
+  machines <- readMachines inDir
+  ensureDir outDir
+  passedOver given machines
+  let chosen = applicable given machines
+  when (null chosen) (setExitCode 1)
+  for_ chosen \{ name, spec } -> do
+    let
+      world = foldl (\w (Tuple k v) -> setConfig k v w) (worldFrom spec) given
+      file = name <> "." <> assignmentText given <> ".mermaid.txt"
+      content = toStateDiagram spec (edgesOf defaultOptions world spec)
+    writeTextFile UTF8 (concat [ outDir, file ]) content
+    log $ file <> "  " <> show (lines content) <> " lines"
+
+-- | The derived edge set, one line per edge, under the declared config or the
+-- | assignment given.
+edgesCmd :: FilePath -> Assignment -> Effect Unit
+edgesCmd inDir given = do
+  machines <- readMachines inDir
+  passedOver given machines
+  for_ (applicable given machines) \{ name, spec } -> do
+    let world = foldl (\w (Tuple k v) -> setConfig k v w) (worldFrom spec) given
+    log ("=== " <> name <> (if null given then "" else "  " <> assignmentText given) <> " ===")
+    for_ (edgesOf defaultOptions world spec) \e ->
+      log ("  " <> stateText e.from <> " -> " <> stateText e.to <> "  " <> kindText e.kind <> "  "
+        <> joinWith ", " (map eventText e.events))
+  where
+  stateText (StateId s) = s
+  eventText (EventId e) = e
+  kindText = case _ of
+    OnEvent -> "on"
+    OnDeadline -> "after"
+    OnRefusal -> "refused"
 
 defaultRegenerate :: String
 defaultRegenerate = "spago run -p glassbox-cli -- vocabulary <machines> <out> <prefix>"

@@ -35,6 +35,7 @@ module Glassbox.Lint
   ( Severity(..)
   , Finding
   , lint
+  , lintWith
   , rejections
   , warnings
   , accepts
@@ -50,14 +51,20 @@ import Data.Array
   , drop
   , elem
   , filter
+  , find
   , findIndex
   , length
   , mapWithIndex
   , nub
   , null
+  , snoc
+  , sortWith
   , uncons
   )
-import Data.Foldable (foldMap)
+import Data.Foldable (foldMap, foldl)
+import Data.Tuple (Tuple(..))
+import Glassbox.Edges (defaultOptions, edgesOf, reachableStates)
+import Glassbox.Run (lookupConfig, setConfig, worldFrom)
 import Data.Maybe (Maybe(..), isJust, isNothing)
 import Glassbox.Kinds (factKinds)
 import Data.String (joinWith)
@@ -72,6 +79,7 @@ import Glassbox.Spec
   , RefusalId(..)
   , Spec
   , StateId(..)
+  , Value(..)
   , eventIds
   , ruleFor
   , stateIds
@@ -102,13 +110,19 @@ type Finding =
   }
 
 lint :: Spec -> Array Finding
-lint spec =
+lint = lintWith []
+
+-- | The lints, with the config assignment the reachability lint takes as its
+-- | baseline in place of the declared defaults. Every other lint is about the
+-- | artifact and does not depend on it.
+lintWith :: Array (Tuple ConfigId Value) -> Spec -> Array Finding
+lintWith given spec =
   closure spec
     <> totality spec
     <> vocabulary spec
     <> overlap spec
     <> timing spec
-    <> reachability spec
+    <> reachability given spec
     <> kinds spec
 
 rejections :: Array Finding -> Array Finding
@@ -287,16 +301,84 @@ overlap spec = deadCases <> duplicateRules
   ruleKey r = quoteState r.from <> " on " <> quoteEvent r.on
 
 -- ---------------------------------------------------------------------------
--- reachability — every declared state can be got to
+-- reachability — every declared state can be got to, under some config
 -- ---------------------------------------------------------------------------
 --
 -- A warning, deliberately. The demo machine has a legitimate case: a count-in
 -- of zero strands `Armed` under that configuration and not others, so a state
--- unreachable *today* is not necessarily a mistake. Guards are ignored here —
--- a state reachable under some assignment counts as reachable.
+-- unreachable *today* is not necessarily a mistake.
+--
+-- Until 2026-12-02 this ignored guards altogether, so it could only find a
+-- state no rule names. It now asks the edge set (`Glassbox.Edges`, which
+-- enumerates every assignment of the facts) once for each assignment of the
+-- machine's **boolean config**, and says two things:
+--
+--   * a state reached under **no** assignment is unreachable, whatever the
+--     host configures;
+--   * a state reached only under an assignment other than the baseline (the
+--     declared defaults, or what the caller passes to `lintWith`) is named
+--     with the smallest assignment that reaches it. The portfolio's `package`
+--     reaches `deploying` only with `deploys = true`: a picture drawn at the
+--     defaults cannot show it, and the lint now says so instead of nothing.
+--
+-- Config that is not boolean stays at the baseline: a number has no finite
+-- list of values to try. Past `configCap` boolean settings, or past the edge
+-- set's own cap on facts, enumerating is the wrong tool and the old
+-- structural walk (any target any case names) is used instead.
 
-reachability :: Spec -> Array Finding
-reachability spec = map unreachable (filter (\s -> not (s `elem` seen)) (stateIds spec))
+reachability :: Array (Tuple ConfigId Value) -> Spec -> Array Finding
+reachability given spec =
+  if length booleans > configCap || length spec.facts > 12 then structural spec
+  else catMaybes (map judge (stateIds spec))
+  where
+  baseline = foldl (\w (Tuple k v) -> setConfig k v w) (worldFrom spec) given
+  booleans = filter isBoolean spec.config
+  isBoolean c = case c.default of
+    VBoolean _ -> true
+    _ -> false
+  baselineOf c = case lookupConfig baseline c.id of
+    Just v -> v
+    Nothing -> c.default
+  -- Every assignment of the boolean settings, each with the settings it
+  -- changes from the baseline, fewest changes first.
+  assignmentsOfConfig = foldl
+    (\acc c -> do
+        vs <- acc
+        v <- [ VBoolean false, VBoolean true ]
+        pure (snoc vs (Tuple c v))
+    )
+    [ [] ]
+    booleans
+  worlds = sortWith (length <<< _.changed) do
+    values <- assignmentsOfConfig
+    pure
+      { world: foldl (\w (Tuple c v) -> setConfig c.id v w) baseline values
+      , changed: map (\(Tuple c v) -> Tuple c.id v) (filter (\(Tuple c v) -> v /= baselineOf c) values)
+      }
+  reached = map
+    (\a -> { changed: a.changed, states: reachableStates spec (edgesOf defaultOptions a.world spec) })
+    worlds
+  judge s = case find (\a -> s `elem` a.states) reached of
+    Nothing -> Just $ warn "reachability"
+      ( quoteState s <> " cannot be reached from " <> quoteState spec.initial
+          <> (if null booleans then "" else " under any assignment of its boolean config")
+      )
+    Just a
+      | null a.changed -> Nothing
+      | otherwise -> Just $ warn "reachability"
+          ( quoteState s <> " is reached only when "
+              <> joinWith " and " (map (\(Tuple (ConfigId c) v) -> "`" <> c <> " = " <> show v <> "`") a.changed)
+              <> (if null given then ", not under the declared defaults" else ", not under the assignment given")
+          )
+
+-- | The most boolean config `reachability` will enumerate: 256 assignments.
+configCap :: Int
+configCap = 8
+
+-- | The walk this lint used to be: guards ignored, so a state counts as
+-- | reachable if any case of any rule from a reachable state names it.
+structural :: Spec -> Array Finding
+structural spec = map unreachable (filter (\s -> not (s `elem` seen)) (stateIds spec))
   where
   seen = walk [ spec.initial ] [ spec.initial ]
 

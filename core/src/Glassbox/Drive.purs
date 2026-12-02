@@ -30,8 +30,10 @@ module Glassbox.Drive
 
 import Prelude
 
+import Data.Array (catMaybes, null)
 import Data.Foldable (for_)
 import Data.Maybe (Maybe)
+import Data.Traversable (traverse)
 import Data.Tuple (Tuple(..))
 import Glassbox.Run (Alarm, World, alarmFor, step)
 import Glassbox.Spec (CommandId, EventId, Outcome(..), RefusalId, Spec, StateId, entryOf)
@@ -77,10 +79,11 @@ type Wiring m =
 -- | Feed one event to the machine, move it, and carry out what it asks for.
 -- |
 -- | The order is load-bearing. The phase is written **before** any command
--- | runs, and each command is forked, so a host that paints has painted by the
+-- | runs, and the commands are forked, so a host that paints has painted by the
 -- | time the request goes out.
 -- |
--- | A command that yields an event feeds it straight back in. That recursion
+-- | A command that yields an event feeds it back in, once every command of the
+-- | step has run (see `runAll`). That recursion
 -- | terminates because a machine that answers an event with a command has to
 -- | reach a state whose entry commands are empty, or it was written wrong — a
 -- | thing a lint can say and this function cannot.
@@ -125,9 +128,26 @@ enter w phase = do
 start :: forall m. Monad m => Wiring m -> m Unit
 start w = enter w w.spec.initial
 
--- | Carry out commands, off the caller's path, feeding any follow-up event
--- | straight back in.
+-- | Carry out commands, off the caller's path, then feed their answers back in.
+-- |
+-- | **Every command of a step runs before any answer is fed back.** Until
+-- | 2026-12-02 each command's answer was fired the moment that command
+-- | returned, so in a state with `entry publish, announce-release` the answer to
+-- | `publish` moved the machine on before `announce-release` had run, and the
+-- | second command then ran in a state the machine had already left (or, if the
+-- | answer led somewhere with entry commands of its own, after them). An entry
+-- | command says what must now be true, so every one of them is owed; the
+-- | answers are then fired in the order their commands were declared.
+-- |
+-- | The cost is that a step's commands now run one after another inside a
+-- | single `fork`, where before each had a `fork` of its own. Nothing was lost
+-- | by that: the declared order is the order to carry them out in
+-- | (`Glassbox.Spec.StateDecl`), and separate forks never promised it. What
+-- | this does not do is make a later command conditional on an earlier one's
+-- | answer: `announce-release` runs even when `publish` answers `failed`. A
+-- | command that must wait for another's outcome belongs to the state that
+-- | outcome leads to.
 runAll :: forall m. Monad m => Wiring m -> Array CommandId -> m Unit
-runAll w cmds = for_ cmds \cmd -> w.fork do
-  followUp <- w.perform cmd
-  for_ followUp (fire w)
+runAll w cmds = unless (null cmds) $ w.fork do
+  answers <- traverse w.perform cmds
+  for_ (catMaybes answers) (fire w)
