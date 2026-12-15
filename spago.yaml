@@ -5,5 +5,5 @@ workspace:
     # Package set 80.8.0 carries 0.3.0 of each. glassbox-draw needs
     # Data.Graph.InducedTree (hylograph-graph 0.3.1) and the state-machine
     # layout with per-edge payloads (hylograph-layout 0.4.0).
-    hylograph-layout: "0.4.0"
-    hylograph-graph: "0.3.1"
+    hylograph-layout: "0.7.0"
+    hylograph-graph: "0.3.2"
