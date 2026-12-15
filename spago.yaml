@@ -2,11 +2,16 @@ workspace:
   packageSet:
     registry: 80.8.0
   extraPackages:
-    # Package set 80.8.0 carries 0.3.0 of each. glassbox-draw needs
-    # Data.Graph.InducedTree (hylograph-graph 0.3.1) and the state-machine
-    # layout with per-edge payloads (hylograph-layout 0.4.0).
+    # Package set 80.8.0 carries 0.3.0 of each. glassbox-draw, which the film
+    # takes, needs Data.Graph.InducedTree (hylograph-graph 0.3.1) and the
+    # state-machine layout with per-edge payloads (hylograph-layout 0.4.0).
     hylograph-layout: "0.7.0"
     hylograph-graph: "0.3.2"
+    # glassbox-draw has its own repository (afcondon/purescript-glassbox-draw).
+    # Until it is on the registry the film takes the sibling checkout; then
+    # this becomes `glassbox-draw: "0.1.0"`.
+    glassbox-draw:
+      path: ../purescript-glassbox-draw
 
 package:
   # The registry name. To publish as glassbox-core instead, change this line

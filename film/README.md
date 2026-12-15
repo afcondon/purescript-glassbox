@@ -12,6 +12,11 @@ node render.mjs still 12 40.5   # single frames, to look at
 node render.mjs 42 60           # one passage
 ```
 
+The film takes `glassbox-draw`, which has its own repository. Until that is
+on the registry the workspace takes it from a sibling checkout,
+`../purescript-glassbox-draw` (see the root `spago.yaml`); without one, the
+film is the only member that does not build.
+
 `timeline.mjs` is the whole cut: scene lengths, the headlines, and what
 happens to the machine and when.
 
