@@ -48,7 +48,7 @@ usage = do
   error "  PLATE_BUILT   the build label written into the colophon"
   error "  PLATE_FRAGMENT=1  emit no html/head/body, for a host that supplies them"
   error ""
-  error "Invoked as: spago run -p glassbox-plate -- site/index.html core/machines plate/machines"
+  error "Invoked as: spago run -p glassbox-plate -- site/index.html machines plate/machines"
   setExitCode 1
 
 build :: FilePath -> Array FilePath -> Effect Unit

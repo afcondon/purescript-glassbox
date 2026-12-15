@@ -1,7 +1,7 @@
 # The Rust runtime
 
 *2026-09-06. Written alongside `rust/glassbox-rs`, the conformance vectors
-and `core/machines/itajara-loop.json`. The decision it follows: a
+and `machines/itajara-loop.json`. The decision it follows: a
 PureScript-to-Rust compiler is off the table (memory models), so the second
 runtime is hand-written and held to the first by data.*
 
@@ -28,7 +28,7 @@ the README anticipated.
 
 ## What the conformance claim covers, and does not
 
-Covered, for every machine in `core/machines`, for every (state × event)
+Covered, for every machine in `machines`, for every (state × event)
 pair and every assignment of the facts and config that pair's guards read:
 the outcome (`move` / `stay` / `refuse`), the refusal tag, the state after,
 and the ordered command list the host owes (exit of the old state, then

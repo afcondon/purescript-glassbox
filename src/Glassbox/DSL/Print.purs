@@ -7,7 +7,7 @@
 -- |
 -- | JSON is a fine *wire* format and a poor *authoring* one. It is also a
 -- | badly-shaped one for this particular corpus: measured over the five machines
--- | in `core/machines/`, **229 rules, 211 of them single-case (92%), 102 of those
+-- | in `machines/`, **229 rules, 211 of them single-case (92%), 102 of those
 -- | a bare `stay`, and only 18 with any guard at all**, across 655 lines. Nine
 -- | tenths of an artifact is one-liners; the interesting content is concentrated
 -- | in a handful of guarded rules. A syntax that does not exploit that shape is

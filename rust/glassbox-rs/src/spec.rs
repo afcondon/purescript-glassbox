@@ -3,7 +3,7 @@
 //! This is `Glassbox.Spec` in Rust, and it is deliberately a transcription
 //! rather than a redesign: the point of a second runtime is that it reads the
 //! same artifact and answers the same questions, so every type here has a
-//! counterpart in `core/src/Glassbox/Spec.purs` with the same name and the
+//! counterpart in `src/Glassbox/Spec.purs` with the same name and the
 //! same fields, and the doc comments say what the PureScript ones say.
 //!
 //! ### The five vocabularies

@@ -9,7 +9,7 @@ foreigns yet.
 import json, io, glob, os, subprocess
 
 machines = [(os.path.basename(f)[:-5], json.load(open(f)))
-            for f in sorted(glob.glob('core/machines/*.json'))]
+            for f in sorted(glob.glob('machines/*.json'))]
 
 sg = subprocess.run(
     ['git', '-C', '/Users/afc/work/afc-work/ShapedSteer/bosun', 'show',

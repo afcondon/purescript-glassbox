@@ -36,7 +36,7 @@ import Glassbox.Spec
   , userEvents
   )
 import Node.Encoding (Encoding(..))
-import Node.FS.Sync (exists, readTextFile)
+import Node.FS.Sync (readTextFile)
 import Node.Process (exit', setExitCode)
 import Test.Harness (check, section)
 import Test.Property (properties)
@@ -64,16 +64,12 @@ import Test.Unit.Run (runUnits)
 -- `ok`/`FAIL` and counting — and `Test.Harness.prop` folds a QuickCheck
 -- property into the same tally so one run still gives one verdict.
 
--- | spago may run tests from the package directory or from the workspace root.
+-- | The package is the workspace root, so spago runs the tests from here.
 -- |
 -- | These five artifacts are the library's conformance corpus, not the demo's
 -- | content — the demo copies them, not the other way round.
 readMachine :: String -> Effect String
-readMachine name = do
-  let local = "machines/" <> name
-  let fromRoot = "core/machines/" <> name
-  here <- exists local
-  readTextFile UTF8 (if here then local else fromRoot)
+readMachine name = readTextFile UTF8 ("machines/" <> name)
 
 -- | The artifacts every corpus-wide check runs over. `itajara-loop` is the
 -- | sixth: the looper daemon's phase machine, written for the Rust runtime.
@@ -453,7 +449,7 @@ boundaryIsChecked = do
 -- | Two suites, one tally.
 -- |
 -- | The **conformance corpus** comes first: the five machines in
--- | `core/machines/`, driven as artifacts, which is what the phase 1 acceptance
+-- | `machines/`, driven as artifacts, which is what the phase 1 acceptance
 -- | criterion is stated over. The **library suite** follows: the same code
 -- | examined one function at a time, plus properties over generated machines.
 -- |

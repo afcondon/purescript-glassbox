@@ -5,7 +5,7 @@
 # changes to it first.
 
 ROOT    := $(shell cd $(dir $(lastword $(MAKEFILE_LIST)))/.. && pwd)
-MACHINES = core/machines plate/machines
+MACHINES = machines plate/machines
 OUT      = site/index.html
 FRAGMENT = site/artifact.html
 
@@ -13,7 +13,7 @@ export PLATE_ASSETS = plate/assets
 export PLATE_BUILT  = $(shell date +'%-d %B %Y')
 
 SOURCES = $(wildcard plate/src/Plate/*.purs) plate/assets/plate.css plate/assets/plate.js
-INPUTS  = $(wildcard core/machines/*.json) $(wildcard plate/machines/*.json)
+INPUTS  = $(wildcard machines/*.json) $(wildcard plate/machines/*.json)
 
 .PHONY: all artifact open clean
 

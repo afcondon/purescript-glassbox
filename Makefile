@@ -1,9 +1,9 @@
 # Glassbox — the targets that write files.
 #
-# Every printer in `core` is a pure function; `glassbox-cli` is where the IO
+# Every printer in `glassbox` is a pure function; `glassbox-cli` is where the IO
 # lives, and these are the invocations worth remembering.
 
-MACHINES := core/machines
+MACHINES := machines
 CLI      := spago run -p glassbox-cli --quiet --
 
 .PHONY: build test lint vectors render conformance
@@ -12,7 +12,7 @@ build:
 	spago build
 
 test:
-	spago test -p glassbox
+	spago test
 
 lint:
 	$(CLI) lint $(MACHINES)

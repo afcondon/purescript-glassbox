@@ -29,15 +29,12 @@ import Glassbox.Host (agrees)
 import Glassbox.Lint (rejections, warnings)
 import Glassbox.Spec (CommandId(..), EventId(..), FactId(..), RefusalId(..), Spec, StateId(..))
 import Node.Encoding (Encoding(..))
-import Node.FS.Sync (exists, readTextFile)
+import Node.FS.Sync (readTextFile)
 import Test.Harness (check, section)
 import Type.Proxy (Proxy(..))
 
 readFrom :: String -> String -> Effect String
-readFrom dir name = do
-  let local = dir <> "/" <> name
-  here <- exists local
-  readTextFile UTF8 (if here then local else "core/" <> local)
+readFrom dir name = readTextFile UTF8 (dir <> "/" <> name)
 
 type Boiler =
   { ensemble :: Ensemble

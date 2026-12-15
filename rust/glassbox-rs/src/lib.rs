@@ -3,8 +3,9 @@
 //! A state machine as a **data artifact** — authored as a file, run at
 //! runtime, drawn from the same value it is running. This crate is the second
 //! implementation of that format, and it makes no claim of its own: it is
-//! held to the PureScript runtime in `core/` by the generated tables in
-//! `conformance/vectors`, and `cargo test` is where that claim is checked.
+//! held to the PureScript runtime (the `glassbox` package at the repository
+//! root) by the generated tables in `conformance/vectors`, and `cargo test`
+//! is where that claim is checked.
 //!
 //! ```text
 //! spec         the decoded machine — all data, no functions
@@ -26,7 +27,7 @@
 //! ```no_run
 //! use glassbox::{load, run::{World, step}, spec::{EventId, StateId}};
 //!
-//! let spec = load("core/machines/car-radio.json").unwrap();
+//! let spec = load("machines/car-radio.json").unwrap();
 //! let world = World::from_spec(&spec);
 //! let s = step(&spec, &world, &StateId::new("off"), &EventId::new("power"));
 //! assert_eq!(s.current, StateId::new("radio"));

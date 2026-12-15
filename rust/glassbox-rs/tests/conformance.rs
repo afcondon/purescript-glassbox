@@ -1,6 +1,6 @@
 //! The claim, checked.
 //!
-//! Every machine in `core/machines` is loaded through the codec and replayed
+//! Every machine in `machines` is loaded through the codec and replayed
 //! against the table the PureScript runtime wrote for it in
 //! `conformance/vectors`. A machine without a table is a failure, not a skip:
 //! a machine nobody measured is a machine nobody can call conformant.
@@ -15,7 +15,7 @@ fn repo_root() -> PathBuf {
 
 #[test]
 fn every_machine_replays_identically() {
-    let machines = load_dir(repo_root().join("core/machines")).expect("the corpus loads");
+    let machines = load_dir(repo_root().join("machines")).expect("the corpus loads");
     assert!(!machines.is_empty(), "no machines found");
 
     let mut failures = Vec::new();
@@ -62,14 +62,14 @@ fn every_machine_replays_identically() {
 
 #[test]
 fn every_suite_names_a_machine_that_exists() {
-    let machines = load_dir(repo_root().join("core/machines")).expect("the corpus loads");
+    let machines = load_dir(repo_root().join("machines")).expect("the corpus loads");
     let dir = repo_root().join("conformance/vectors");
     for entry in std::fs::read_dir(&dir).expect("the vectors directory exists") {
         let name = entry.unwrap().file_name().to_string_lossy().into_owned();
         let Some(stem) = name.strip_suffix(".json") else { continue };
         assert!(
             machines.iter().any(|(n, _)| n == stem),
-            "conformance/vectors/{} has no machine in core/machines — stale; run `make vectors`",
+            "conformance/vectors/{} has no machine in machines — stale; run `make vectors`",
             name
         );
     }
@@ -79,7 +79,7 @@ fn every_suite_names_a_machine_that_exists() {
 /// to the same value — through both the compact and the indented printer.
 #[test]
 fn every_machine_round_trips_through_the_codec() {
-    let machines = load_dir(repo_root().join("core/machines")).expect("the corpus loads");
+    let machines = load_dir(repo_root().join("machines")).expect("the corpus loads");
     for (name, spec) in &machines {
         let back = parse_spec(&print_spec(spec)).unwrap_or_else(|e| panic!("{}: {}", name, e));
         assert_eq!(&back, spec, "{}: compact round trip changed the machine", name);

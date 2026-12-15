@@ -13,14 +13,14 @@ const repo = join(here, '..');
 const read = (p) => readFileSync(join(repo, p), 'utf8');
 
 const geometry = JSON.parse(read('film/data/geometry.json'));
-const spec = JSON.parse(read('core/machines/car-radio.json'));
+const spec = JSON.parse(read('machines/car-radio.json'));
 const vectorDir = 'conformance/vectors';
 const suites = readdirSync(join(repo, vectorDir)).filter((f) => f.endsWith('.json')).sort()
   .map((f) => JSON.parse(read(join(vectorDir, f))));
 const radio = suites.find((s) => s.machine === 'car-radio');
 
 // The rule blocks of the printed machine: everything from the first state on.
-const printed = read('core/machines/rendered/car-radio.blocks.txt').split('\n');
+const printed = read('machines/rendered/car-radio.blocks.txt').split('\n');
 const firstDeclaration = printed.findIndex((l) => l.startsWith('machine '));
 const firstRule = printed.findIndex((l) => l === `${spec.initial}:`);
 const trim = (ls) => { while (ls.length && !ls[ls.length - 1].trim()) ls.pop(); return ls; };

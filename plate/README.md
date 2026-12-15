@@ -3,7 +3,7 @@
 > Typeset a corpus of Glassbox machines as one self-contained page, so that
 > the rules, and especially the transition grid, can be **checked by looking**.
 
-A machine in `core/machines/` is infrastructure. One wrong cell in its
+A machine in `machines/` is infrastructure. One wrong cell in its
 transition table is a production bug, and the format has no totality lint to
 catch it. So the brief for this page is narrow and it is not "display the data
 prettily": **make a wrong cell pop out.**
@@ -37,14 +37,14 @@ wrong about code somebody is running, and the point of setting all three on one
 page is that the disagreement becomes something you can see rather than
 something you have to go and check.
 
-**The drawing is generated, never embedded.** `core/machines/rendered/*.mermaid.txt`
+**The drawing is generated, never embedded.** `machines/rendered/*.mermaid.txt`
 is committed and is wrong — `elevator.mermaid.txt` has three arrows out of `up`
 and none into it. It is wrong because it was rendered once and nothing since
 made anyone look. Calling `toStateDiagram` here means the picture corrects
 itself the moment `Glassbox.Edges` does, with no regeneration step and no stale
 fixture to forget.
 
-The corpus is the five machines in `core/machines/` plus
+The corpus is the five machines in `machines/` plus
 `plate/machines/supervise-group.json`, which is Bosun's — the lifecycle of one
 `bosun supervise` group, and the only machine here that describes code somebody
 is running.

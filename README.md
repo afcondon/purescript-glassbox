@@ -8,7 +8,19 @@ runtime, drawn from the same value it is running.
 ```
 glassbox        the machine: data model, runtime, codec, edge set, text export
 glassbox-draw   the picture: an adapter onto DataViz.Layout.StateMachine
+                (its own repository: afcondon/purescript-glassbox-draw)
 ```
+
+```sh
+spago install glassbox
+```
+
+This repository is the `glassbox` package at its root, plus programs that
+are workspace members and are never published: `cli/` (the printers' IO),
+`plate/` (a machine typeset for checking), `film/` (the promotional film's
+geometry; it takes `glassbox-draw`), and `probe/`. Beside them: the
+conformance corpus (`machines/`, `ensembles/`, `conformance/vectors/`) and
+the second runtime in Rust (`rust/glassbox-rs`).
 
 ## The claim
 
@@ -29,12 +41,12 @@ artifact admits and drive each implementation through all of them.
 
 > **A new machine requires zero lines of PureScript.**
 
-`core/machines/car-radio.json` is the witness: no constructor names its
+`machines/car-radio.json` is the witness: no constructor names its
 states, nothing was recompiled to add it, and no module here knows what
 a car radio is. If that ever stops being true the thesis has failed and
 everything else is decoration.
 
-## Why three packages
+## Why separate packages
 
 The core has no dependency on any drawing library. Two consumers need it
 that way: a headless conformance runner comparing two implementations of
@@ -50,9 +62,9 @@ library's manifest. The CLI is where that IO lives, and it is as thin as
 reading, parsing, and writing allows:
 
 ```sh
-spago run -p glassbox-cli -- lint core/machines [config=value ...]
-spago run -p glassbox-cli -- edges core/machines [config=value ...]
-spago run -p glassbox-cli -- render-all core/machines core/machines/rendered [config=value ...]
+spago run -p glassbox-cli -- lint machines [config=value ...]
+spago run -p glassbox-cli -- edges machines [config=value ...]
+spago run -p glassbox-cli -- render-all machines machines/rendered [config=value ...]
 spago run -p glassbox-cli -- vocabulary <machines> <out-dir> <module-prefix> [regen-command]
 ```
 
@@ -224,7 +236,7 @@ it cannot contain another, and it cannot be two at once.
 What used to be listed here, two machines sharing a resource, now exists
 **beside** the machine format rather than in it: see "Ensembles" below. The
 boiler that was the example (heating and hot water sharing one burner) is
-`core/ensembles/boiler.ensemble`, over the corpus's unchanged `heating.json`
+`ensembles/boiler.ensemble`, over the corpus's unchanged `heating.json`
 and two new machines, in zero lines of PureScript. What composition still
 does not give, tried and written up in
 `docs/kb/plans/glassbox-open-forks.md` ("Composition: three claims on the
@@ -329,9 +341,9 @@ host, performing commands in **any** order so that what TLC proves holds for
 every order the host's commands might finish in.
 
 ```sh
-spago run -p glassbox-cli -- ensemble lint  core/ensembles/boiler.ensemble core/machines
-spago run -p glassbox-cli -- ensemble run   core/ensembles/boiler.ensemble core/machines core/ensembles/boiler.population.json --events
-spago run -p glassbox-cli -- ensemble lower tla core/ensembles/boiler.ensemble core/machines core/ensembles/boiler.population.json <out>
+spago run -p glassbox-cli -- ensemble lint  ensembles/boiler.ensemble machines
+spago run -p glassbox-cli -- ensemble run   ensembles/boiler.ensemble machines ensembles/boiler.population.json --events
+spago run -p glassbox-cli -- ensemble lower tla ensembles/boiler.ensemble machines ensembles/boiler.population.json <out>
 spago run -p glassbox-cli -- ensemble text|json <ensemble>
 ```
 
@@ -383,10 +395,10 @@ guard-assignment) of every machine and what `Glassbox.Run.step` answers to
 ## Tests
 
 ```sh
-spago test -p glassbox
+spago test
 ```
 
-Drives the five-machine corpus in `core/machines/`: round-trip equality
+Drives the five-machine corpus in `machines/`: round-trip equality
 on the full (state × event) cross product, behaviour parity with the
 PureScript machine this replaced, config genuinely reshaping the derived
 edge set, every arrival at a state running that state's entry commands

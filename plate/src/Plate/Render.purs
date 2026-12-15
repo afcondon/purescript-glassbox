@@ -827,7 +827,7 @@ exprText = case _ of
 -- |
 -- | Two things about this are deliberate and neither is about how it looks.
 -- |
--- | **It is not a fixture.** `core/machines/rendered/*.mermaid.txt` exists and
+-- | **It is not a fixture.** `machines/rendered/*.mermaid.txt` exists and
 -- | is committed and is *wrong* — `elevator.mermaid.txt` has three arrows out
 -- | of `up` and none into it, a lift that only descends. It is wrong because it
 -- | was rendered once, from an edge set that was short, and nothing since has
@@ -1210,7 +1210,7 @@ colophon corpus =
             ]
         , el "p" []
             [ text "Five machines come from "
-            , el "code" [] [ text "core/machines/" ]
+            , el "code" [] [ text "machines/" ]
             , text " in "
             , el "code" [] [ text "purescript-glassbox" ]
             , text "; the sixth, the supervised group, is Bosun's, and is the only one "

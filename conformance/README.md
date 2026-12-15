@@ -13,11 +13,11 @@ implementation of the format replays the file and must answer identically.
 The Rust runtime in `rust/glassbox-rs` does exactly that in `cargo test`.
 
 The files are **generated and committed**. Regenerate after any change to a
-machine in `core/machines` or to the runtime, and read the diff: a changed
+machine in `machines` or to the runtime, and read the diff: a changed
 line is a changed answer.
 
 ```sh
-make vectors          # spago run -p glassbox-cli -- vectors core/machines conformance/vectors
+make vectors          # spago run -p glassbox-cli -- vectors machines conformance/vectors
 make conformance      # cd rust/glassbox-rs && cargo test
 ```
 

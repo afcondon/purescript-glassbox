@@ -2,7 +2,7 @@
 -- |
 -- | Hand-built machines, small enough to reason about in one glance.
 -- |
--- | The corpus in `core/machines/` answers "does a real artifact work"; these
+-- | The corpus in `machines/` answers "does a real artifact work"; these
 -- | answer "what does this one function do", and for that a five-state washing
 -- | machine is noise. Everything here is a record update on `blank`, so a
 -- | fixture shows only the part of the format the test is about.
